@@ -105,6 +105,10 @@ Setup installs FreeVideo, ComfyUI and the models, then opens FreeVideo in the br
 
 Report bugs in [GitHub Issues](https://github.com/FlashML-org/FreeVideo/issues), or ask questions on [Discord](https://discord.gg/MsA277cJzZ), [QQ](https://freevideo-community.pages.dev/qq) or [WeChat](https://freevideo-community.pages.dev/wechat).
 
+## Wan 2.2 mode (this branch)
+
+This branch can make video with [Wan 2.2 TI2V-5B](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers) (Apache-2.0) instead of MiniMax H3, for places H3's licence does not cover. Set `FREEVIDEO_VIDEO_MODEL=wan22` before starting FreeVideo; unset, FreeVideo is unchanged. In Wan mode no MiniMax H3 / VDN file is downloaded, loaded or run. Wan 2.2 makes silent videos of up to 5 s at up to 1280 × 704, from text or from a first-frame picture; features it cannot do give a plain message. Setup, limits, licences and how to update from upstream: [docs/wan22.md](docs/wan22.md).
+
 ## Citation
 
 FreeVideo is based on VDN-H3. If you use FreeVideo in your research, please cite the [Video DeltaNet paper](https://arxiv.org/abs/2609.20744):

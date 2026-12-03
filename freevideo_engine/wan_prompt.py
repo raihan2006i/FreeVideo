@@ -39,8 +39,8 @@ def tidy(text):
     text = re.sub(r'[ \t]+', ' ', text)
     text = re.sub(r'\s*\n\s*', ' ', text)
     # A sentence that started after a removed timestamp starts with a capital.
-    text = re.sub(r'([.!?]\s+)([a-z])', lambda m: m.group(1) + m.group(2).upper(), text)
-    return text.strip()
+    text = re.sub(r'([.!?]\s+)([a-z])', lambda m: m.group(1) + m.group(2).upper(), text).strip()
+    return text[:1].upper() + text[1:]
 
 
 def flatten(text):
