@@ -9,6 +9,7 @@ video.engine.json, prompt.txt and comfy-request.json (whose command names 'gener
 Features Wan 2.2 cannot do are refused with a plain message before anything loads.
 """
 import json
+import logging
 import os
 from pathlib import Path
 import subprocess
@@ -50,16 +51,23 @@ def check_request(*, preview=False, refine_from=None, continue_from=None, upscal
 
 
 def validate_request(width, height, seconds, *, frames=None, continue_from=None):
-    """Wan's canvas for the page's size and length; anything over Wan's 5 seconds or 0.9 MP is refused, not cut."""
+    """Wan's canvas for the page's size and length. Longer than Wan's 5.04 s or larger than its 0.9 MP is made at
+    Wan's longest length and largest size of the same shape; `adjusted` tells the caller (see adjustment_note)."""
     if continue_from is not None:
         _refuse('Continuing a video (long videos and continued parts)')
     if frames is None and (isinstance(seconds, bool) or not isinstance(seconds, (float, int)) or not seconds > 0):
         raise ValueError('Duration must be a positive number of seconds.')
-    requested = frames if frames is not None else round(float(seconds) * wan_geometry.FPS)
-    if requested > wan_geometry.MAX_FRAMES + 2 * wan_geometry.FRAME_STEP:
-        raise ValueError('Wan 2.2 makes videos up to 5 seconds (%d frames at 24 fps); %.1f s was asked. '
-                         'Choose 5 seconds or less.' % (wan_geometry.MAX_FRAMES, requested / wan_geometry.FPS))
     return wan_geometry.geometry(width, height, frames=frames, seconds=None if frames is not None else seconds)
+
+
+def adjustment_note(shape):
+    """What Wan makes instead of what was asked, in words; '' when it is what was asked."""
+    asked, notes = shape.get('requested') or {}, []
+    if (asked.get('width'), asked.get('height')) != (shape['width'], shape['height']):
+        notes.append('%d × %d instead of %d × %d' % (shape['width'], shape['height'], asked['width'], asked['height']))
+    if abs(asked.get('frames', shape['frames']) - shape['frames']) > wan_geometry.FRAME_STEP:
+        notes.append('%.2f s instead of %.1f s' % (shape['seconds'], asked['frames'] / wan_geometry.FPS))
+    return ('Wan 2.2 makes ' + ' and '.join(notes)) if notes else ''
 
 
 def steps_for(base_steps, two_pass, refine_steps, step_cache, upscale_factor, fast_mode=None):
@@ -205,8 +213,12 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
         if image:
             state['task'] = 'i2v'
         save(run / 'comfy-request.json', state)
-        send_progress({'label': 'Preparing %.2f s video · %d × %d · Wan 2.2, %d steps'
-                       % (shape['seconds'], shape['width'], shape['height'], steps)})
+        note = adjustment_note(shape)
+        if note:
+            state['adjusted'] = note
+            logging.warning('[FreeVideo] %s', note)
+        send_progress({'label': 'Preparing %.2f s video · %d × %d · Wan 2.2, %d steps%s'
+                       % (shape['seconds'], shape['width'], shape['height'], steps, ' · ' + note if note else '')})
         if release_models:
             release_models()
         with _device_generation_lease(environment) as held, (run / 'generate.log').open('wb') as log:

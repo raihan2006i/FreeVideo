@@ -16,36 +16,32 @@ STEP_SECONDS = 71.0          # one step, both guidance passes
 DECODE_SECONDS = 330.0       # VAE decode with tiling
 FIXED_SECONDS = 60.0         # text encoding child + model load + saving
 FULL_WORK = wg.DEFAULT_WIDTH * wg.DEFAULT_HEIGHT * wg.MAX_FRAMES
-SIZE_SHARES = (.5, .75, 1.)  # of Wan's pixel limit
+# The page's own size menu (web/capability_view.js PRESETS, megapixels): each is made at wan_geometry.fit, the
+# largest Wan size of its shape, so 0.98 MP and up all become about 0.86 MP. Each row says what is made (wan_size).
+PRESETS = (.5, .75, .98, 1.5, 2.)
 SECONDS = (1, 2, 3, 4, 5)
 
 
 def sizes_for(aspect='16:9', size=None):
-    """Wan sizes for an aspect, largest at Wan's pixel limit; one given size is checked against the limit."""
+    """The page's sizes for an aspect (computed as the page does), each with the Wan size it is made at."""
     if size is not None:
-        shape = wg.geometry(*size)
-        return [dict(pixels=shape['width'] * shape['height'] / 1024 ** 2, width=shape['width'], height=shape['height'])]
-    try:
-        a, b = (float(n) for n in str(aspect).split(':'))
-        ratio = a / b
-        if not (ratio > 0 and math.isfinite(ratio)):
-            raise ValueError
-    except (ValueError, ZeroDivisionError) as error:
-        raise ValueError('Use a positive width:height aspect with supported dimensions.') from error
-    result, seen = [], set()
-    for share in SIZE_SHARES:
-        pixels = wg.MAX_PIXELS * share
-        width = max(wg.MIN_SIDE, int(round(math.sqrt(pixels * ratio) / wg.SIDE_STEP)) * wg.SIDE_STEP)
-        height = max(wg.MIN_SIDE, int(round(math.sqrt(pixels / ratio) / wg.SIDE_STEP)) * wg.SIDE_STEP)
-        while width * height > wg.MAX_PIXELS:
-            # Shrink the side that keeps the shape closest to the aspect.
-            if abs((width - wg.SIDE_STEP) / height - ratio) <= abs(width / (height - wg.SIDE_STEP) - ratio):
-                width -= wg.SIDE_STEP
-            else:
-                height -= wg.SIDE_STEP
-        if (width, height) not in seen:
-            seen.add((width, height))
-            result.append(dict(pixels=width * height / 1024 ** 2, width=width, height=height))
+        rows = [(int(size[0]), int(size[1]))]
+        pixels = [rows[0][0] * rows[0][1] / 1024 ** 2]
+    else:
+        try:
+            a, b = (float(n) for n in str(aspect).split(':'))
+            ratio = a / b
+            if not (ratio > 0 and math.isfinite(ratio)):
+                raise ValueError
+        except (ValueError, ZeroDivisionError) as error:
+            raise ValueError('Use a positive width:height aspect with supported dimensions.') from error
+        rows = [(int(round(math.sqrt(p * 1024 ** 2 * ratio) / 32)) * 32, int(round(math.sqrt(p * 1024 ** 2 / ratio) / 32)) * 32)
+                for p in PRESETS]
+        pixels = list(PRESETS)
+    result = []
+    for (width, height), share in zip(rows, pixels):
+        made = wg.fit(width, height)
+        result.append(dict(pixels=share, width=width, height=height, wan_size=dict(width=made[0], height=made[1])))
     return result
 
 
@@ -62,7 +58,7 @@ def build(machine=None, *, aspect='16:9', size=None, task='t2va', **_):
     lengths = [dict(seconds=s, frames=wg.frames_for(seconds=s)) for s in SECONDS]
 
     def rows(steps):
-        times = [[max(1, round(estimate_seconds(s['width'], s['height'], l['frames'], steps))) for l in lengths]
+        times = [[max(1, round(estimate_seconds(s['wan_size']['width'], s['wan_size']['height'], l['frames'], steps))) for l in lengths]
                  for s in sizes]
         return dict(steps=steps, two_pass=False, step_cache=None, upscale=2, estimate_seconds=times,
                     max_seconds=[SECONDS[-1]] * len(sizes), max_frames=[wg.MAX_FRAMES] * len(sizes),
@@ -72,7 +68,7 @@ def build(machine=None, *, aspect='16:9', size=None, task='t2va', **_):
     tiers = {name: rows(steps) for name, steps in wg.LEVELS.items()}
     machine = machine or {}
     hardware = machine.get('hardware') or {}
-    default = len(sizes) - 1
+    default = next((i for i, s in enumerate(sizes) if s['pixels'] == .98), len(sizes) - 1)
     result = dict(version=1, status='ready', video_model='wan22',
                   machine=dict(gpu_name=hardware.get('gpu_name') or machine.get('gpu_name'),
                                vram_gib=(hardware.get('vram_total') or 0) / GiB,

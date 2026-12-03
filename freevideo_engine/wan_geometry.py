@@ -40,17 +40,40 @@ def side(value):
     return max(MIN_SIDE, (int(value) + SIDE_STEP // 2) // SIDE_STEP * SIDE_STEP)
 
 
+def fit(width, height):
+    """The largest Wan size (sides in multiples of 32, at most MAX_PIXELS) with the shape of width x height.
+    A size that already fits is only snapped to the grid."""
+    w, h = side(width), side(height)
+    if w * h <= MAX_PIXELS:
+        return w, h
+    ratio = float(width) / float(height)
+    native = DEFAULT_WIDTH / DEFAULT_HEIGHT
+    # Near 16:9 (FreeVideo's 1344 x 768 is within 4%), the size Wan 2.2 was trained at.
+    if abs(ratio / native - 1) <= .06:
+        return DEFAULT_WIDTH, DEFAULT_HEIGHT
+    if abs(native * ratio - 1) <= .06:
+        return DEFAULT_HEIGHT, DEFAULT_WIDTH
+    if abs(ratio - 1) < 1e-6:
+        edge = int(MAX_PIXELS ** .5) // SIDE_STEP * SIDE_STEP
+        return edge, edge
+    w = max(MIN_SIDE, int(round((MAX_PIXELS * ratio) ** .5 / SIDE_STEP)) * SIDE_STEP)
+    h = max(MIN_SIDE, int(round((MAX_PIXELS / ratio) ** .5 / SIDE_STEP)) * SIDE_STEP)
+    while w * h > MAX_PIXELS:
+        # Shrink the side that keeps the shape closest to the request.
+        if abs((w - SIDE_STEP) / h - ratio) <= abs(w / (h - SIDE_STEP) - ratio):
+            w -= SIDE_STEP
+        else:
+            h -= SIDE_STEP
+    return w, h
+
+
 def geometry(width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT, frames=None, seconds=None):
     """Snap a request onto Wan's grid and say what will actually be made.
 
-    Larger-than-720p canvases are refused rather than silently shrunk, so the
-    caller can show a plain message instead of a different video than asked for.
+    A canvas larger than Wan's 0.9 MP is made at the largest Wan size of the same shape (FreeVideo's own size
+    menu goes to 2 MP); `adjusted` and `requested` let the caller tell the user.
     """
-    w, h = side(width), side(height)
-    if w * h > MAX_PIXELS:
-        raise WanGeometryError(
-            'Wan 2.2 makes video up to 1280 x 704 (or 704 x 1280). '
-            '%d x %d is larger; choose a smaller size.' % (int(width), int(height)))
+    w, h = fit(width, height)
     count = frames_for(seconds, frames)
     requested = frames if frames is not None else (round(float(seconds) * FPS) if seconds is not None else count)
     return dict(width=w, height=h, frames=count, fps=FPS, seconds=count / FPS,
