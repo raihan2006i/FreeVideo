@@ -361,6 +361,10 @@ def plan(port, value, jobs=None):
                                      continued=bool(spec.get('continue_from')))
     from .forecast import generation_estimate
     result['estimate'], result['capabilities_revision'] = generation_estimate(port, spec, result['chain_plan'])
+    from ..video_model import wan_mode
+    if wan_mode():
+        from ..wan_bridge import agent_plan
+        agent_plan(result, spec)
     return result
 
 

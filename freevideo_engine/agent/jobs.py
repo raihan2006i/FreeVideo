@@ -130,6 +130,10 @@ def continuation_problems(spec, prefix='', *, editor=None):
 
     The engine refuses the continuation block itself, after the first block has already been made.
     """
+    from ..video_model import wan_mode
+    if wan_mode():
+        from ..wan_bridge import agent_problems
+        return agent_problems(spec, prefix)  # Wan 2.2 continues nothing; this says what else it cannot take.
     if spec['kind'] != 'generate' or spec.get('refine_from'):
         return []
     if not (any(block['after'] for block in editor['blocks']) if editor is not None
@@ -395,6 +399,15 @@ def parts_problems(spec, runner, prefix='', *, editor=None, work=None, planned=N
 
 
 def continuation_unavailable():
+    from ..video_model import wan_mode
+    if wan_mode():
+        class WanLength(JobError):
+            def view(self):
+                return errors.build(self.code, validation=True, message=self.message, next_action=self.details['next'],
+                                    details=[])
+        return WanLength('continuation_unavailable',
+                         'Wan 2.2 makes one video of at most 5 seconds and cannot continue it into a longer one.',
+                         next='Ask for 5 seconds or less, or make several videos and join them in the editor.')
     return chain_error('continuation_unavailable', 'This backend cannot continue multiple video blocks.',
                        'Use POST /plan for a supported single block (unknown limit: seconds<=15), or enable continuation and resume.')
 

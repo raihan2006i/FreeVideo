@@ -79,6 +79,53 @@ def steps_for(base_steps, two_pass, refine_steps, step_cache, upscale_factor, fa
     return None, wan_geometry.steps_for(steps=base_steps)
 
 
+def agent_problems(spec, prefix=''):
+    """The agent API's checks of a video job in Wan 2.2 mode, at submit and /plan: what check_request and check_media
+    would refuse once the job ran, as field problems now. Long videos are refused by continuation.supported()."""
+    from .agent.schema import diagnostic
+    if spec.get('kind') != 'generate':
+        return []
+    problems = []
+    if spec.get('preview'):
+        problems.append(diagnostic(prefix + '/preview', 'false (Wan 2.2 has no preview)', True))
+    if spec.get('refine_from'):
+        problems.append(diagnostic(prefix + '/refine_from', 'absent (Wan 2.2 has no preview to upscale)', None))
+    if spec.get('loras'):
+        problems.append(diagnostic(prefix + '/loras', 'empty (Wan 2.2 mode takes no LoRAs)', None))
+    for key, value in (spec.get('media') or {}).items():
+        if value and key != 'first':
+            problems.append(diagnostic(prefix + '/media/' + key, 'absent (Wan 2.2 takes only a first frame)', None))
+    for problem in problems:
+        problem['message'] = problem['message'].replace('; received None.', '.')
+    return problems
+
+
+def agent_plan(result, spec):
+    """The agent API's /plan answer with what Wan 2.2 makes: its size, length and steps, and a note when they differ
+    from the request."""
+    # The job hands the node H3's frame count for the length (agent spec 'frames'); Wan snaps that one.
+    shape = validate_request(spec['width'], spec['height'], spec['seconds'], frames=spec.get('frames'))
+    level = spec.get('quality')
+    if level in wan_geometry.LEVELS:
+        steps = wan_geometry.LEVELS[level]
+    else:
+        level, steps = steps_for(spec['base_steps'], spec['two_pass'], spec['refine_steps'], spec.get('step_cache'),
+                                 spec.get('upscale'))
+    result['geometry'] = dict(width=shape['width'], height=shape['height'], frames=shape['frames'],
+                              seconds=shape['seconds'], fps=shape['fps'], video_model='wan22')
+    result['sampling'] = dict(two_pass=False, total_steps=steps, level=level, video_model='wan22',
+                              first_pass=dict(width=shape['width'], height=shape['height'], frames=shape['frames']),
+                              second_pass=None)
+    result['chain_plan'] = dict(seconds=shape['seconds'], frames=shape['frames'], single=True, hide_frames=0,
+                                blocks=[dict(seconds=shape['seconds'], frames=shape['frames'], new_frames=shape['frames'])])
+    result['warnings'] = [w for w in result['warnings'] if not w.startswith('Longer than 15 s')]
+    note = adjustment_note(shape)
+    if note:
+        result['warnings'].append(note + '.')
+    result['warnings'].append('Wan 2.2 makes silent video.')
+    return result
+
+
 def check_media(media):
     """Wan 2.2 TI2V-5B takes at most one picture, as the first frame; anything else is refused by name."""
     media = media or {}
