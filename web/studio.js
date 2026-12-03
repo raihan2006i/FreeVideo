@@ -58,6 +58,7 @@ import { requestText, shownRewrite } from './prompt_sections.js';
 import { createRequestAssets, enabledLoras, referenceFiles } from './request_assets.js';
 import { promptDraftTrouble, rememberPromptDraft, restorePromptDraft, savePromptDraft, trackPromptDraft, watchPromptDraftTrouble } from './prompt_draft.js';
 import { canvasDimensions, imageSizeSelection } from './studio_size.js';
+import { MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, WAN } from './video_engine.js';
 import { createCapabilityView, capabilityContext, setupNote } from './capability_view.js';
 import { createOtherUsageNotice } from './other_usage.js';
 import { openEditorView } from './editor_loader.js';
@@ -1094,8 +1095,9 @@ export function openStudio(node, {extendFrom = null} = {}) {
     const mp = el('select'); mp.setAttribute('aria-label', t('Resolution', '清晰度'));
     const presetRatio = {'16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1}[selected] || ratio;
     const sizeSelection = imageSizeSelection(pixels, selected === 'custom' ? null : presetRatio, Number(initialWidth), Number(initialHeight));
-    if (pixels === 1 && sizeSelection.value === .98) pixels = .98;
-    for (const n of sizeSelection.options) { const option = el('option', n === .98 ? t('0.98 MP · Recommended', '0.98 MP · 推荐') : `${n.toFixed(2)} MP`); option.value = n; mp.append(option); }
+    if (!WAN && pixels === 1 && sizeSelection.value === .98) pixels = .98;
+    const recommendedText = () => WAN ? t('{mp} MP · Recommended', '{mp} MP · 推荐', { mp: RECOMMENDED_PIXELS.toFixed(2) }) : t('0.98 MP · Recommended', '0.98 MP · 推荐');
+    for (const n of sizeSelection.options) { const option = el('option', n === RECOMMENDED_PIXELS ? recommendedText() : `${n.toFixed(2)} MP`); option.value = n; mp.append(option); }
     mp.value = sizeSelection.value;
     // Keep the native menu's full labels; its closed face only needs the MP value.
     const resolutionSelect = el('div', null, 'fv-resolution-select'), resolutionValue = el('span', '', 'fv-resolution-value');
@@ -1106,12 +1108,12 @@ export function openStudio(node, {extendFrom = null} = {}) {
     resolutionSelect.append(mp, resolutionValue, icon('chevron'));
     const legacyOption = [...mp.options].find(o => Number(o.value) === 1);
     mp.disabled = dimensionsLinked;
-    const seconds = el('input'); seconds.type = 'number'; seconds.required = true; seconds.min = '1.625'; seconds.step = 'any'; seconds.value = savedSeconds(node, value(node, 'seconds')); seconds.disabled = linked(node, 'seconds'); seconds.setAttribute('aria-label', t('Duration in seconds', '时长（秒）')); seconds.dataset.fvGuide = 'seconds';
+    const seconds = el('input'); seconds.type = 'number'; seconds.required = true; seconds.min = WAN ? String(MIN_SECONDS) : '1.625'; seconds.step = 'any'; seconds.value = savedSeconds(node, value(node, 'seconds')); seconds.disabled = linked(node, 'seconds'); seconds.setAttribute('aria-label', t('Duration in seconds', '时长（秒）')); seconds.dataset.fvGuide = 'seconds';
     const audioLock = lockMark(), durationField = field(t('Duration · seconds', '时长 · 秒'), seconds); durationField.firstChild.append(audioLock);
     // Resolution is continuous: the node takes any width and height in 32-pixel steps (256–4096), so a slider in
     // megapixels sets them at the chosen shape; the five usual sizes stay as marks to snap to, and width × height
     // can be typed below it, with the shape kept or set free.
-    const PRESET_PIXELS = [.5, .75, .98, 1.5, 2], PIXELS_MIN = .25, PIXELS_MAX = 2;
+    const PRESET_PIXELS = [...SIZE_PRESETS], PIXELS_MIN = .25, PIXELS_MAX = ENGINE_PIXELS_MAX;
     const resolutionControl = el('div', null, 'fvs-res');
     const sizeReadout = el('span', '', 'fvs-res-value'), sizeSlider = el('input');
     sizeSlider.type = 'range'; sizeSlider.min = String(PIXELS_MIN); sizeSlider.max = String(PIXELS_MAX); sizeSlider.step = '0.01';
@@ -1130,9 +1132,9 @@ export function openStudio(node, {extendFrom = null} = {}) {
     }
     for (const preset of PRESET_PIXELS) {
         const mark = button(String(preset), () => choosePixels(preset), 'fvs-res-tick');
-        if (preset === .98) mark.dataset.recommended = 'true';
+        if (preset === RECOMMENDED_PIXELS) mark.dataset.recommended = 'true';
         mark.style.setProperty('--fvs-at', String(tickAt(preset))); mark.dataset.pixels = String(preset);
-        tip(mark, `${preset} MP`, preset === .98 ? t('The recommended size', '推荐尺寸') : t('Snap to this usual size', '回到这个常用尺寸'));
+        tip(mark, `${preset} MP`, preset === RECOMMENDED_PIXELS ? t('The recommended size', '推荐尺寸') : t('Snap to this usual size', '回到这个常用尺寸'));
         sizeTicks.append(mark);
     }
     sizeSlider.oninput = () => {
@@ -1140,7 +1142,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
         choosePixels(near ?? Math.round(raw * 100) / 100);
     };
     syncSizeSlider = () => {
-        const shown = Math.min(PIXELS_MAX, Math.max(PIXELS_MIN, Number(mp.value) || .98));
+        const shown = Math.min(PIXELS_MAX, Math.max(PIXELS_MIN, Number(mp.value) || RECOMMENDED_PIXELS));
         if (document.activeElement !== sizeSlider || Math.abs(Number(sizeSlider.value) - shown) > .031) sizeSlider.value = String(shown);
         sizeSlider.style.setProperty('--fvs-fill', String(tickAt(shown)));
         sizeSlider.disabled = mp.disabled;
@@ -3495,7 +3497,8 @@ export function openStudio(node, {extendFrom = null} = {}) {
         shapes: [...studioShapes(t).map(([id, label, r]) => ({id, label, ratio: r})), {id: 'input', label: t('Match image', '跟随图片'), ratio: null}],
         // Five steps, named by their megapixels (written out, so 0.75 is not read as 0.8M and 1.5 not as 2M); any
         // other size is typed as width × height.
-        sizes: [{pixels: .5, label: '0.5M'}, {pixels: .75, label: '0.75M'}, {pixels: .98, label: '1M'}, {pixels: 1.5, label: '1.5M'}, {pixels: 2, label: '2M'}],
+        sizes: WAN ? SIZE_PRESETS.map(pixels => ({pixels, label: `${pixels}M`}))
+            : [{pixels: .5, label: '0.5M'}, {pixels: .75, label: '0.75M'}, {pixels: .98, label: '1M'}, {pixels: 1.5, label: '1.5M'}, {pixels: 2, label: '2M'}],
         sizeFor: (r, p) => { const [w, h] = canvasDimensions(p, r); return {width: w, height: h}; },
         custom: {minSide: 256, maxSide: 4096, snap: 32, lock: true, keepEmpty: true},
         onChange: change => {
@@ -3857,14 +3860,14 @@ export function openStudio(node, {extendFrom = null} = {}) {
     // at the longest this computer makes (what one run holds, the planner's figure, times the 8 parts a video may
     // have; 60 s until that is known); a typed length beyond either becomes that end. Its hover card says when the
     // length is made in parts.
-    const longest = () => { try { const one = lengthControl?.absent ? null : lengthControl?.options().singleLimit; return one > 0 ? Math.max(5, Math.floor(one) * 8) : 60; } catch { return 60; } };
+    const longest = () => { if (WAN) return MAX_SECONDS; try { const one = lengthControl?.absent ? null : lengthControl?.options().singleLimit; return one > 0 ? Math.max(5, Math.floor(one) * 8) : 60; } catch { return 60; } };
     // A locked length says what decides it: the audio used as is (the old field's lock shows that) or a connected node.
     // The line that says a typed length was brought to the shortest or longest sits with the console's other lines.
     const durationNote = fieldNote(seconds, {t, place: () => lengthWhy.isConnected ? lengthWhy : null, className: 'fv-length-why'});
     const stepper = durationStepper(t, seconds, {max: longest,
         lockedBy: () => (!audioLock.hidden ? 'audio' : linked(node, 'seconds') ? 'linked' : null)});
     seconds.addEventListener('change', () => {
-        const n = Number(seconds.value), most = longest(), least = 2;
+        const n = Number(seconds.value), most = longest(), least = WAN ? MIN_SECONDS : 2;
         if (seconds.value === '' || !Number.isFinite(n) || seconds.disabled) return;
         if (most > 0 && n > most) { seconds.value = String(most); durationNote.say(t('At most {most} s', '最长 {most} 秒', { most })); }
         else if (n < least) { seconds.value = String(least); durationNote.say(t('At least {least} s', '最短 {least} 秒', { least })); }
@@ -3883,6 +3886,13 @@ export function openStudio(node, {extendFrom = null} = {}) {
     const LEVEL_WORDS = {Fast: FAST_OPTION_TEXT, Light: ['Fastest, for trying ideas', '最快，适合试效果'], Medium: ['For everyday use', '日常使用'], High: ['More detail, slower', '细节更多，较慢'], Max: ['The most detail, slowest', '细节最多，最慢']};
     const levelUse = el('p', '', 'fvp-level-use'); levelUse.setAttribute('aria-live', 'polite');
     effort.element.after(levelUse, fastPack.element); qualityChip.body.append(samplingSettings);
+    if (WAN) {
+        // Wan 2.2 runs one pass at each level's own step count: no two-pass, step, preview or Fastest settings.
+        samplingSettings.hidden = true; fastPack.element.hidden = true;
+        // A workflow saved for H3 (1344 x 768, 10 s) opens at Wan's recommended size and longest length.
+        if (Number(mp.value) > PIXELS_MAX) choosePixels(RECOMMENDED_PIXELS);
+        if (!seconds.disabled && Number(seconds.value) > MAX_SECONDS) { seconds.value = String(MAX_SECONDS); set(node, 'seconds', MAX_SECONDS); }
+    }
     // The panel widens for the level names when they need more room than its own width (sampling_effort.js fitNames).
     effort.growInto(qualityChip.pop, () => qualityChip.place());
     const qualityLevel = () => fastOn() ? effort.levels().find(tier => tier.fast) || FAST_EFFORT : effortFor(Number(baseSteps.value), twoPass.checked, Number(refineSteps.value), stepCacheNow(), effort.levels(), upscaleNow());

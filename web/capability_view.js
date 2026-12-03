@@ -2,7 +2,9 @@ import { referenceItems } from './prompt_references.js';
 import { effortFor, effortsFrom, stepCacheOf, upscaleOf } from './sampling_effort.js';
 import { holdPhrase } from './i18n.js';
 
-const PRESETS = [.5, .75, .98, 1.5, 2];
+import { RECOMMENDED_PIXELS, SIZE_PRESETS } from './video_engine.js';
+
+const PRESETS = SIZE_PRESETS;
 const COLUMN_SPACING = 'equal'; // 'equal' or 'width'
 const FADE = .17;
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
@@ -242,7 +244,7 @@ export function createCapabilityView({node, api, t, getState, onPick, onEstimate
         const state = getState();
         // The chart marker and limit share the native column for old 1.00 MP sizes.
         if (!state.custom && matches({width: Math.round(Math.sqrt(1024 ** 2 * state.ratio) / 32) * 32,
-            height: Math.round(Math.sqrt(1024 ** 2 / state.ratio) / 32) * 32})) return surface.sizes.findIndex(s => s.pixels === .98);
+            height: Math.round(Math.sqrt(1024 ** 2 / state.ratio) / 32) * 32})) return surface.sizes.findIndex(s => s.pixels === RECOMMENDED_PIXELS);
         const target = Number(node.properties?.freevideo_pixels);
         const exact = surface.sizes.findIndex(s => matches(s) && s.pixels === target);
         return exact >= 0 ? exact : surface.sizes.findIndex(matches);

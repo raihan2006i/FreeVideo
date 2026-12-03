@@ -8,6 +8,7 @@ and FreeVideo's level names at Wan step counts. Estimates come from the RTX 3060
 import math
 
 from . import wan_geometry as wg
+from . import tiers as quality_tiers
 from .capabilities import UNAVAILABLE, content_revision
 
 GiB = 1024 ** 3
@@ -16,9 +17,10 @@ STEP_SECONDS = 71.0          # one step, both guidance passes
 DECODE_SECONDS = 330.0       # VAE decode with tiling
 FIXED_SECONDS = 60.0         # text encoding child + model load + saving
 FULL_WORK = wg.DEFAULT_WIDTH * wg.DEFAULT_HEIGHT * wg.MAX_FRAMES
-# The page's own size menu (web/capability_view.js PRESETS, megapixels): each is made at wan_geometry.fit, the
-# largest Wan size of its shape, so 0.98 MP and up all become about 0.86 MP. Each row says what is made (wan_size).
-PRESETS = (.5, .75, .98, 1.5, 2.)
+# The page's size menu in Wan mode (web/video_engine.js reads these through page_settings): each is made at
+# wan_geometry.fit, the largest Wan size of its shape where it is over the limit. Each row says what is made (wan_size).
+PRESETS = (.5, .75, .86)
+RECOMMENDED = .86   # 1280 x 704 at 16:9, the size Wan 2.2 was trained at
 SECONDS = (1, 2, 3, 4, 5)
 
 
@@ -57,18 +59,22 @@ def build(machine=None, *, aspect='16:9', size=None, task='t2va', **_):
     sizes = sizes_for(aspect, size)
     lengths = [dict(seconds=s, frames=wg.frames_for(seconds=s)) for s in SECONDS]
 
-    def rows(steps):
+    def rows(name, steps):
+        # The page sets the node from a level's plan (sampling_effort.js effortsFrom) and the bridge knows the level by
+        # that plan (comfy_bridge.request_level), so each level keeps FreeVideo's own plan; wan_steps is what Wan runs.
+        plan = quality_tiers.TIERS[name]
         times = [[max(1, round(estimate_seconds(s['wan_size']['width'], s['wan_size']['height'], l['frames'], steps))) for l in lengths]
                  for s in sizes]
-        return dict(steps=steps, two_pass=False, step_cache=None, upscale=2, estimate_seconds=times,
+        return dict(steps=plan['steps'], two_pass=plan['two_pass'], step_cache=plan['step_cache'], upscale=plan['upscale'],
+                    wan_steps=steps, estimate_seconds=times,
                     max_seconds=[SECONDS[-1]] * len(sizes), max_frames=[wg.MAX_FRAMES] * len(sizes),
                     limit=['panel'] * len(sizes), plan=[[0] * len(lengths) for _ in sizes],
                     slow_by=[[None] * len(lengths) for _ in sizes])
 
-    tiers = {name: rows(steps) for name, steps in wg.LEVELS.items()}
+    tiers = {name: rows(name, steps) for name, steps in wg.LEVELS.items()}
     machine = machine or {}
     hardware = machine.get('hardware') or {}
-    default = next((i for i, s in enumerate(sizes) if s['pixels'] == .98), len(sizes) - 1)
+    default = next((i for i, s in enumerate(sizes) if s['pixels'] == RECOMMENDED), len(sizes) - 1)
     result = dict(version=1, status='ready', video_model='wan22',
                   machine=dict(gpu_name=hardware.get('gpu_name') or machine.get('gpu_name'),
                                vram_gib=(hardware.get('vram_total') or 0) / GiB,
@@ -82,3 +88,17 @@ def build(machine=None, *, aspect='16:9', size=None, task='t2va', **_):
                                    idle_basis='default', idle_in_use_gib={}, plan_names={'0': 'normal'}))
     result['revision'] = content_revision(result)
     return result
+
+
+def page_settings():
+    """What the Create panel needs to know before it is built (route /freevideo/video-model, web/video_engine.js)."""
+    from .video_model import selected
+    try:
+        model = selected()
+    except ValueError:
+        model = 'h3'
+    if model != 'wan22':
+        return dict(model='h3')
+    return dict(model='wan22', label='Wan 2.2', presets=list(PRESETS), recommended=RECOMMENDED,
+                max_pixels=wg.MAX_PIXELS / 1024 ** 2, min_seconds=SECONDS[0], max_seconds=SECONDS[-1],
+                default_seconds=SECONDS[-1], levels=dict(wg.LEVELS), audio=False)

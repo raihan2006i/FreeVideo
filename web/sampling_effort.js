@@ -94,7 +94,9 @@ export function effortsFrom(grid) {
     const levels = frozen(base.map(tier => {
         const row = tiers[tier.name.toLowerCase()];
         if (!row || !Number.isInteger(row.steps) || typeof row.two_pass !== 'boolean') return tier;
-        return {...tier, steps: row.steps, twoPass: row.two_pass,
+        // Wan 2.2 mode keeps each level's plan (the bridge knows the level by it) and says the steps Wan runs.
+        const wan = Number.isInteger(row.wan_steps) ? {wanSteps: row.wan_steps} : {};
+        return {...tier, ...wan, steps: row.steps, twoPass: row.two_pass,
             stepCache: 'step_cache' in row ? stepCacheOf(row.step_cache) : tier.stepCache,
             upscale: !row.two_pass ? 2 : 'upscale' in row ? upscaleOf(row.upscale) : tier.upscale};
     }));
@@ -174,7 +176,8 @@ export function createSamplingEffort(t, {onChange, onPreview = () => {}, levels 
     const knob = el('span', 'fv-effort-knob'); track.append(knob); rail.append(track);
     knob.addEventListener('animationend', () => knob.classList.remove('fv-effort-pop'));
     const names = el('div', 'fv-effort-names');
-    const nameUse = tier => tier.fast ? fastUse || t(...FAST_OPTION_TEXT) : tier.twoPass
+    const nameUse = tier => tier.wanSteps ? t('{steps} steps with Wan 2.2', 'Wan 2.2 {steps} 步', { steps: tier.wanSteps })
+        : tier.fast ? fastUse || t(...FAST_OPTION_TEXT) : tier.twoPass
         ? (tier.upscale < 2 ? t('{steps} + 3 steps from a larger first pass: more detail', '两遍 {steps} + 3 步，一采更大、细节更多', { steps: tier.steps })
             : efforts.some(level => level.fast) ? t('{steps} + 3 steps in two passes: quick', '两遍 {steps} + 3 步，速度较快', { steps: tier.steps })
             : t('{steps} + 3 steps in two passes: fastest', '两遍 {steps} + 3 步，最快', { steps: tier.steps }))

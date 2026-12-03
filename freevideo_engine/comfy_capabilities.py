@@ -482,6 +482,12 @@ def register():
             result = dict(seconds=dict(fast=None, detailed=None, **{'4k': None}), sizes=None)
         return web.json_response(result, headers={'Cache-Control': 'no-store'})
 
+    @server.routes.get('/freevideo/video-model')
+    async def video_model(request):
+        # Which video model the page is for, read once before the Create panel is built (web/video_engine.js).
+        from .wan_capabilities import page_settings
+        return web.json_response(page_settings(), headers={'Cache-Control': 'no-store'})
+
     @server.routes.get('/freevideo/capabilities')
     async def capabilities(request):
         if mac:
