@@ -105,6 +105,9 @@ def _machine_backend():
 
 def supported():
     """Platform capability, without loading Torch or probing a GPU."""
+    from .video_model import wan_mode
+    if wan_mode():
+        return False, 'wan22'  # Continuing a video is MiniMax H3's; Wan 2.2 mode makes one block of at most 5 s.
     if _machine_backend() not in ('cuda', 'mps'):
         return False, 'unsupported_device'
     return True, None
