@@ -11,6 +11,7 @@ const ACTIVE = ['waiting', 'queued', 'running', 'cancelling'];
 // Answers the separation can end with; anything else is reported by the editor's own error line.
 const FAILURES = {
     stems_download_failed: ['The separation model could not be downloaded. Check the network and try again.', '分离模型下载失败，请检查网络后重试。'],
+    stems_license: ['The sound separation model is for non-commercial use only, so it is off in Wan 2.2 mode. Set FREEVIDEO_ALLOW_NONCOMMERCIAL=1 to use it for non-commercial work.', 'Wan 2.2 模式下声音分离模型仅限非商业用途，已关闭。如仅用于非商业用途，可设置 FREEVIDEO_ALLOW_NONCOMMERCIAL=1。'],
     out_of_memory: ['Not enough graphics memory to separate this sound.', '显存不足，无法分离这段声音。'],
     stems_failed: ['The sound could not be separated. Try again; if it keeps failing, report the problem.', '声音分离失败。请重试；仍然失败时，请提交问题。'],
     project_changed: ['The edit was changed during the separation. Try again.', '分离期间这个剪辑被改动过，请重试。'],

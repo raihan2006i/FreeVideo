@@ -114,6 +114,35 @@ INVALID_ERRORS = frozenset(('invalid_request', 'invalid_prompt', 'invalid_dimens
                             'invalid_layout', 'too_many_boxes', 'layout_too_long')) | LORA_ERRORS
 
 
+def wan_license_rows(rows):
+    """Wan 2.2 mode keeps FreeVideo commercial-safe: MiniMax H3 Image (its licence excludes the UK, EU, US and South
+    Korea) is hidden, and Qwen-Image 2.1 (non-commercial licence) is shown off unless FREEVIDEO_ALLOW_NONCOMMERCIAL is
+    set, then labelled non-commercial. Outside Wan mode the rows are returned unchanged."""
+    from ..video_model import allow_noncommercial, wan_mode
+    if not wan_mode():
+        return rows
+    kept = []
+    for row in rows:
+        if row.get('id') == image_model.H3:
+            continue
+        if row.get('id') == image_model.QWEN:
+            row = dict(row, label='Qwen-Image 2.1 (non-commercial)')
+            if not allow_noncommercial():
+                row.update(available=False, unavailable_reason='license')
+        kept.append(row)
+    return kept
+
+
+def wan_license_refusal(model):
+    """'model_license' when Wan mode forbids this picture model (None or an edit means Qwen-Image), else None."""
+    from ..video_model import allow_noncommercial, wan_mode
+    if not wan_mode() or model == image_model.MOSS:
+        return None
+    if model == image_model.H3 or not allow_noncommercial():
+        return 'model_license'
+    return None
+
+
 def comfy_server():
     """ComfyUI's server in this process, or None (tests, the engine's own command line)."""
     try:
@@ -621,7 +650,7 @@ class Service:
                          else self.pack_row(self.moss_installer, moss_ready, moss_problem)))
         if mac:
             rows[-1]['unavailable_reason'] = 'platform'
-        return rows
+        return wan_license_rows(rows)
 
     def _active_pack(self):
         """The image model this engine is downloading now (running or waiting for a video), or None."""
@@ -1750,6 +1779,8 @@ class Service:
             # A model this computer does not run (H3 Image on a Mac) is said so; its files are not looked for.
             if h3 and sys.platform == 'darwin':
                 raise ValueError('model_unavailable')
+            if wan_license_refusal(model):
+                raise ValueError(wan_license_refusal(model))
             moss = model == image_model.MOSS
             if not image_pack.ready(machine['model_root'], group=self.model_group(model) or 'image'):
                 raise ValueError('pack_missing')
@@ -1807,6 +1838,8 @@ class Service:
             raise ValueError('invalid_request')
         model, level = value['model'], value.get('level', 'light')
         h3 = model == image_model.H3
+        if wan_license_refusal(model):
+            return dict(warm='skipped', reason='model_license')
         if level == 'full' and value.get('beside'):
             # Read before the mutex: it may ask the resident worker what it holds.
             try:

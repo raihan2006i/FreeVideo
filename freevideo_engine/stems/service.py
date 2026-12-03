@@ -20,6 +20,9 @@ POLL_SECONDS = .2
 WEIGHTS = 'stems/bandit_plus_cocktail.pt'
 
 
+LICENSED_NAME = 'The sound separation model (Bandit Plus)'
+
+
 class StemsError(Exception):
     def __init__(self, code, reason=None):
         super().__init__(code)
@@ -67,7 +70,11 @@ _TOTAL = {}
 def supported(vram_gib, system=None, total=None, uuid=None):
     """Whether the entry is offered: CUDA only, so not on macOS, and enough video memory.
 
-    vram_gib is the limit a user may have set (normally None); the card's own size applies as well."""
+    vram_gib is the limit a user may have set (normally None); the card's own size applies as well. In Wan 2.2 mode
+    the separation model's non-commercial licence keeps it off unless FREEVIDEO_ALLOW_NONCOMMERCIAL is set."""
+    from ..video_model import noncommercial_blocked
+    if noncommercial_blocked(LICENSED_NAME):
+        return False
     sizes = [v for v in (vram_gib, total if total is not None else gpu_total_gib(uuid)) if v is not None]
     return (system or platform.system()) != 'Darwin' and bool(sizes) and min(sizes) >= MIN_VRAM_GIB
 
@@ -97,6 +104,10 @@ def separate(source, out_dir, *, server=None, cancelled=lambda: False, phase=lam
     """Write dialogue.wav, music.wav and ambience.wav into out_dir; returns the worker's result.
 
     Raises Preempted when a video started, InterruptedError when cancelled, StemsError otherwise."""
+    from ..video_model import noncommercial_blocked
+    blocked = noncommercial_blocked(LICENSED_NAME)
+    if blocked:
+        raise StemsError('stems_license', blocked)
     from ..comfy_bridge import installation
     root, machine = installation()
     if not ready(machine['model_root']):

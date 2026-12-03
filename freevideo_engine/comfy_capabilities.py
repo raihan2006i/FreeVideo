@@ -94,6 +94,21 @@ def mac_fast_grid():
                 fast_mode=_fast_mode_listing(machine))
 
 
+def wan_grid(query):
+    """The capability answer in Wan 2.2 mode (wan_capabilities): Wan's sizes, lengths and levels."""
+    from . import wan_capabilities
+    try:
+        size = (int(query['width']), int(query['height'])) if 'width' in query and 'height' in query else None
+        try:
+            machine = _machine_context()
+        except Exception:
+            machine = None
+        return wan_capabilities.build(machine, aspect=query.get('aspect', '16:9'), size=size,
+                                      task=query.get('task', 't2va'))
+    except Exception as error:
+        return dict(UNAVAILABLE, video_model='wan22', reason=str(error)[:200])
+
+
 def _apple_silicon():
     return platform.system() == 'Darwin' and platform.machine().lower() in ('arm64', 'aarch64')
 
@@ -471,6 +486,9 @@ def register():
     async def capabilities(request):
         if mac:
             return web.json_response(await asyncio.to_thread(mac_fast_grid), headers={'Cache-Control': 'no-store'})
+        from .video_model import wan_mode
+        if wan_mode():
+            return web.json_response(await asyncio.to_thread(wan_grid, request.query), headers={'Cache-Control': 'no-store'})
         try:
             key = _query(request.query)
         except (ValueError, TypeError, OverflowError, RecursionError) as error:

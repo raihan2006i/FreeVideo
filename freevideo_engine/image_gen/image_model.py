@@ -43,9 +43,13 @@ def remember(root, model):
 
 def choose(info, remembered_model=None):
     """The model id for a request that names none, from the service's `info()`; Qwen when it lists no models."""
-    ready = [row['id'] for row in (info or {}).get('models') or () if row.get('ready') and row.get('id') in MODELS]
+    from ..video_model import wan_mode
+    wan = wan_mode()
+    # Wan 2.2 mode leaves out the models its licence rules turn off (service.wan_license_rows).
+    ready = [row['id'] for row in (info or {}).get('models') or () if row.get('ready') and row.get('id') in MODELS
+             and not (wan and row.get('available', True) is False)]
     if not ready:
-        return QWEN
+        return MOSS if wan else QWEN
     if len(ready) == 1:
         return ready[0]
     return remembered_model if remembered_model in ready else (H3 if H3 in ready else ready[0])

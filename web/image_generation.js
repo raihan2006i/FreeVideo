@@ -273,6 +273,7 @@ export function imageGenError(code, info, t) {
             '显存不足，无法生成这张图。请关闭其他占用显卡的程序后重试。'],
         busy_video: ['A video is generating. Try again when it finishes.', '视频正在生成，完成后再试。'],
         busy: ['The image queue is full. Wait for the earlier images to finish, then try again.', '等待生成的图片已满，请等前面的图片完成后再试。'],
+        model_license: ["This picture model is off in Wan 2.2 mode because of its licence (MiniMax H3 Image is not licensed for the UK, EU, US or South Korea; Qwen-Image 2.1 is for non-commercial use only). Use MOSS-Image. For non-commercial work, set FREEVIDEO_ALLOW_NONCOMMERCIAL=1 to turn Qwen-Image back on.", "Wan 2.2 模式下此图片模型因许可限制而关闭（MiniMax H3 Image 不授权英国、欧盟、美国和韩国使用；Qwen-Image 2.1 仅限非商业用途）。请改用 MOSS-Image。如仅用于非商业用途，可设置 FREEVIDEO_ALLOW_NONCOMMERCIAL=1 重新启用 Qwen-Image。"],
         model_unavailable: ['The chosen image model needs an NVIDIA graphics card, which this computer does not have. Use Qwen-Image 2.1 instead.', '所选的图片模型需要 NVIDIA 显卡，这台电脑没有。请改用 Qwen-Image 2.1。'],
         // The startup computation check failed: driver first, then the report.
         gpu_kernels_failed: ["The graphics card's computation check did not pass. Update the graphics card driver, then restart FreeVideo. If the check still does not pass, download the report and report the problem.", "\u663e\u5361\u7684\u8ba1\u7b97\u68c0\u67e5\u672a\u901a\u8fc7\u3002\u8bf7\u66f4\u65b0\u663e\u5361\u9a71\u52a8\u540e\u91cd\u65b0\u542f\u52a8 FreeVideo\uff1b\u5982\u4ecd\u672a\u901a\u8fc7\uff0c\u8bf7\u4e0b\u8f7d\u62a5\u544a\u5e76\u63d0\u4ea4\u95ee\u9898\u3002"],

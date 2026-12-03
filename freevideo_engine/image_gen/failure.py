@@ -19,11 +19,11 @@ from ..failure_details import KERNEL_CHECKS_FAILED, Redactor
 from .loras import ERRORS as LORA_ERRORS, MESSAGES as LORA_MESSAGES
 
 
-ERRORS = frozenset(('no_memory', 'small_memory', 'busy_video', 'busy', 'pack_missing', 'model_unavailable', 'model_unreadable',
+ERRORS = frozenset(('no_memory', 'small_memory', 'busy_video', 'busy', 'pack_missing', 'model_unavailable', 'model_license', 'model_unreadable',
                     'device_unavailable', 'gpu_kernels_failed', 'worker_exit', 'timeout', 'cancelled', 'disk_full',
                     'invalid_request', 'invalid_prompt', 'invalid_dimensions', 'invalid_seed', 'too_many_images', 'output_unwritable',
                     'invalid_media', 'invalid_points', 'segment_not_installed', 'generation_failed')) | LORA_ERRORS
-NO_REPORT = frozenset(('small_memory', 'busy', 'invalid_request', 'invalid_prompt', 'invalid_dimensions', 'invalid_seed',
+NO_REPORT = frozenset(('small_memory', 'model_license', 'busy', 'invalid_request', 'invalid_prompt', 'invalid_dimensions', 'invalid_seed',
                        'too_many_images', 'output_unwritable', 'invalid_media', 'invalid_points', 'segment_not_installed', 'cancelled',
                        'disk_full', 'invalid_layout', 'too_many_boxes', 'layout_too_long')) | LORA_ERRORS
 STAGES = ('start', 'load', 'text', 'encode', 'denoise', 'decode')
@@ -44,6 +44,8 @@ MESSAGES = {
                     '请先在启动器中下载图片模型。'),
     'model_unavailable': ('The chosen image model needs an NVIDIA graphics card, which this computer does not have. Use Qwen-Image 2.1 instead.',
                          '所选的图片模型需要 NVIDIA 显卡，这台电脑没有。请改用 Qwen-Image 2.1。'),
+    'model_license': ('This picture model is off in Wan 2.2 mode because of its licence (MiniMax H3 Image is not licensed for the UK, EU, US or South Korea; Qwen-Image 2.1 is for non-commercial use only). Use MOSS-Image. For non-commercial work, set FREEVIDEO_ALLOW_NONCOMMERCIAL=1 to turn Qwen-Image back on.',
+                      'Wan 2.2 模式下此图片模型因许可限制而关闭（MiniMax H3 Image 不授权英国、欧盟、美国和韩国使用；Qwen-Image 2.1 仅限非商业用途）。请改用 MOSS-Image。如仅用于非商业用途，可设置 FREEVIDEO_ALLOW_NONCOMMERCIAL=1 重新启用 Qwen-Image。'),
     'model_unreadable': ('The image generation model files could not be read. Repair them in the launcher and try again.',
                         '无法读取图像生成模型的文件。请在启动器里修复后再试。'),
     'device_unavailable': ('The graphics card is not available right now. Try again later.',

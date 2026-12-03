@@ -944,6 +944,10 @@ def installation(source=None, environ=None):
     if isinstance(machine, dict) and machine.get('video_model') is False:
         # An image-only installation has no prepared video model, so no sampling cache.
         required = tuple(k for k in required if k != 'cache')
+    from .video_model import wan_mode
+    if wan_mode(environ):
+        # A Wan 2.2 installation has no H3 model, cache or H3 text encoder (wan_generate finds its own files).
+        required = ('root', 'python', 'model_root')
     if not isinstance(machine, dict) or not machine.get('ready') or any(not machine.get(k) for k in required):
         raise ValueError('FreeVideo setup is incomplete in %s. %s Existing files are reused.' % (root, repair_hint()))
     identity = 'device_identity' if machine.get('device_backend') == 'mps' else 'gpu_uuid'
@@ -980,6 +984,11 @@ def validate_request(prompt, width, height, seconds, seed, *, continue_from=None
         raise ValueError('Enter a prompt describing the video and its audio.')
     if type(seed) is not int or not 0 <= seed <= 2**53 - 1:
         raise ValueError('Seed must be an integer between 0 and 9007199254740991.')
+    from .video_model import wan_mode
+    if wan_mode():
+        # Wan 2.2's own grid and limits (wan_bridge refuses what Wan cannot make).
+        from .wan_bridge import validate_request as wan_validate
+        return wan_validate(width, height, seconds, frames=frames, continue_from=continue_from)
     if frames is not None:
         from .continuation import validate_frames
         validate_frames(frames)
@@ -1493,6 +1502,10 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
              continue_from=None, frames=None, first_frame_reference=False, voice_reference=False, hide_tail=False,
              step_cache=None, upscale_factor=2, allow_empty_prompt=False, upscale_from=None, upscale_to=None,
              fast_mode=None, shown_estimate=None):
+    from .video_model import wan_mode
+    if wan_mode(environ):
+        from . import wan_bridge
+        return wan_bridge.generate(**{k: v for k, v in locals().items() if k != 'wan_mode' and k != 'wan_bridge'})
     from .comfy_environment import NOT_DISPATCHED, control_process
     # Not only under the first `continue_from` check: the second pass of a preview takes continue_from from the
     # preview's saved command further down, and the checks after that use this name too.

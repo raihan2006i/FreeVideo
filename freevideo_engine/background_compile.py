@@ -85,6 +85,9 @@ class BackgroundCompile:
 
         `lock` is the engine lease the compile holds while it runs.
         """
+        from .video_model import wan_mode
+        if wan_mode():
+            return False  # The kernels compiled here are the H3 engine's; Wan 2.2 mode runs none of them.
         with self.guard:
             if self.thread is not None or self.closed.is_set():
                 return False

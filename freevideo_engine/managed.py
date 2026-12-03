@@ -19,6 +19,10 @@ GENERATE_LEASE_WAIT_SECONDS = 60.
 
 
 def command_for(machine, command, arguments):
+    from .video_model import wan_mode
+    if command == 'generate' and wan_mode():
+        # Wan 2.2 reads no H3 cache, weights or encoder settings (wan_generate).
+        return [machine['python'], '-m', 'freevideo_engine', command, *arguments]
     defaults = {}
     if command in ('generate', 'bench', 'predict', 'calibrate'):
         defaults.update(cache=machine['cache'])
