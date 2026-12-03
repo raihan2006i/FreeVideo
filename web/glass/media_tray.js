@@ -8,6 +8,7 @@
 // slots, the works page, the key that turns references off, a wrapper around a tile's move and remove keys, and the
 // stylesheet link. What is moved: the tiles' container and the tool row into one box (the grid), the AI and audio keys
 // into the line under it, the remark into a line with its key, and the drop-down for new pictures into the title row.
+import { WAN } from '../video_engine.js';
 import './tray_pop.js';
 import { mediaQueue } from '../work_media.js';
 import {setHidden} from '../dom_quiet.js';
@@ -373,7 +374,8 @@ function markNow(panel) {
     const media = mediaOf(panel), rows = rowsOf(media);
     const known = rows.length === tiles.length, on = row => row.enabled !== false;
     // The two frame slots lead the tiles: the picture that is the first or last frame, or an empty slot that takes one.
-    for (const [slot, order] of [['first', '-2'], ['last', '-1']]) {
+    // Wan 2.2 mode takes a first frame only, so it shows no last-frame slot.
+    for (const [slot, order] of [['first', '-2'], ['last', '-1']].filter(([name]) => !(WAN && name === 'last'))) {
         const at = known ? rows.findIndex(row => row.role === slot && on(row)) : -1;
         for (const [index, card] of tiles.entries()) if (card.dataset.fvSlot === slot && index !== at) { delete card.dataset.fvSlot; card.style.order = ''; }
         // An empty slot is made once and kept (so a key keeps its focus while the list repaints around it).

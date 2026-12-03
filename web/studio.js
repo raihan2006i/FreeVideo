@@ -3926,13 +3926,14 @@ export function openStudio(node, {extendFrom = null} = {}) {
     const loraCount = () => { try { return enabledCount(JSON.parse(value(loraNode, 'adapters') || '[]')); } catch { return 0; } };
     const shapeName = () => selected === 'input' ? t('Match image', '跟随图片') : studioShapes(t).find(([id]) => id === selected)?.[1] || t('Custom size', '自定义');
     consoleUI = createConsole({t, body, controls, prompt: promptSection, runbar,
+        // Wan 2.2 mode takes no LoRA and no @-picked references or characters (only a first frame, in Media).
         trays: [{id: 'media', title: t('Media', '素材'), element: mediaDetails},
             {id: 'lora', title: 'LoRA', element: loraDetails},
-            {id: 'advanced', title: t('Advanced', '高级选项'), element: advancedDetails}],
+            {id: 'advanced', title: t('Advanced', '高级选项'), element: advancedDetails}].filter(tray => !(WAN && tray.id === 'lora')),
         chips: [
             {id: 'media', tray: 'media', icon: 'media', read: () => {
                 const n = mediaCount();
-                return {label: t('Media', '素材'), badge: n || null, tip: [t('Media', '素材'), t('Add reference images, video and sound', '加参考图、视频和声音')]};
+                return {label: t('Media', '素材'), badge: n || null, tip: [t('Media', '素材'), WAN ? t('Add a first-frame image', '加一张首帧图片') : t('Add reference images, video and sound', '加参考图、视频和声音')]};
             }},
             {element: mention},
             {element: framePicker.element},
@@ -3945,7 +3946,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
                 return {label: 'LoRA', badge: n || null, tip: ['LoRA', t('Add a style or character model', '叠加风格或人物模型')]};
             }},
             {id: 'advanced', tray: 'advanced', icon: 'sliders', read: () => ({label: '', tip: [t('Advanced', '高级选项'), t('Run mode, seed, steps and parts', '生成方式、种子、步数和分段')]})},
-        ],
+        ].filter(chip => !(WAN && (chip.id === 'lora' || chip.element === mention))),
         status: [requestAssets.element, addVideoNote, lengthWhy, otherUsage.element], onTray: open => {
             placeTray(); fitPreview();
             // An open tray: the play bar and the bar under the picture step back (CSS); they show again when it closes.
@@ -4182,7 +4183,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
         {id: 'studio.tray.size', title: ['Frame & size', '画幅与尺寸'], group: ['Settings', '设置'], run: () => framePicker.element.click()},
         {id: 'studio.tray.duration', title: ['Duration', '时长'], group: ['Settings', '设置'], run: () => stepValue.click()},
         {id: 'studio.tray.quality', title: ['Quality', '质量'], group: ['Settings', '设置'], run: () => qualityChip.show()},
-        ...[['media', ['Media', '素材']], ['lora', ['LoRA', 'LoRA']], ['advanced', ['Advanced', '高级选项']]]
+        ...[['media', ['Media', '素材']], ['lora', ['LoRA', 'LoRA']], ['advanced', ['Advanced', '高级选项']]].filter(([id]) => !(WAN && id === 'lora'))
             .map(([id, title]) => ({id: `studio.tray.${id}`, title, group: ['Settings', '设置'], run: () => consoleUI.toggle(id, true)})),
         {id: 'studio.history', title: ['Prompt history', '提示词历史'], key: 'Mod+ArrowUp', run: () => promptLibrary.show('history')},
         {id: 'studio.templates', title: ['Prompt templates', '提示词模板'], run: () => promptLibrary.show('templates')},

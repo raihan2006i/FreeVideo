@@ -214,6 +214,20 @@ def load(request, torch, device, metrics, ram=None):
     return pipe
 
 
+def first_frame(path, width, height):
+    """The first-frame picture at the video's size: scaled to cover it and cropped at the centre, never stretched."""
+    from PIL import Image, ImageOps
+    try:
+        with Image.open(path) as opened:
+            picture = ImageOps.exif_transpose(opened).convert('RGB')
+    except (OSError, ValueError) as error:
+        raise WanUnsupported('The first-frame picture could not be read. Use a PNG, JPEG or WebP image.') from error
+    source = picture.size
+    fitted = ImageOps.fit(picture, (int(width), int(height)), method=Image.LANCZOS, centering=(.5, .5))
+    fitted.info['source_size'] = source
+    return fitted
+
+
 def write_mp4(frames, path, audio):
     """uint8 frames (F, H, W, 3) to H.264 MP4 with an optional silent stereo track."""
     import av
@@ -312,8 +326,8 @@ def generate(request):
 
         extra = {}
         if request.get('image'):
-            from diffusers.utils import load_image
-            extra['image'] = load_image(str(request['image'])).convert('RGB')
+            extra['image'] = first_frame(request['image'], request['width'], request['height'])
+            metrics['first_frame'] = dict(source_size=list(extra['image'].info.get('source_size', ())), fit='cover')
         generator = torch.Generator('cpu').manual_seed(int(request['seed']) % (1 << 63))
         progress.start()
         sampling_started = last[0] = time.perf_counter()
