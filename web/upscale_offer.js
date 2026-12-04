@@ -3,6 +3,7 @@
 // and the 4K size by the same small model. Each row says about how long it takes on this computer. Menus are built
 // synchronously, so answers and times are read ahead and kept per size.
 import { capabilityPoints } from './chain_support.js';
+import { WAN } from './video_engine.js';
 
 // What one step runs, whatever the creation panel is set to (the engine fixes it, work_upscale.PLAN): two passes of
 // 8 + 3 steps with a 1.5× learned upscale between them and no step cache. The capabilities reply groups its numbers
@@ -155,7 +156,7 @@ export function upscaleTime(seconds) {
 export const UPSCALE_QUEUED = ['Queued. It appears in "Creations" when done.', '已加入队列，完成后在“作品”里。'];
 export const UPSCALE_FAILED = ['Could not start upscaling: ', '无法开始放大：'];
 export function upscaleChoices(row, offer) {
-    const rows = [['upscale-fast', 'fast', upscaleFastOffer(row), {to: 'fast'}], ['upscale', 'detailed', offer?.offer(row), {}],
+    const rows = [['upscale-fast', 'fast', upscaleFastOffer(row), {to: 'fast'}], ['upscale', 'detailed', WAN ? null : offer?.offer(row), {}],  // the detailed step samples with H3: not in Wan 2.2 mode
         ['upscale-4k', '4k', upscale4kOffer(row), {to: '4k'}]].filter(([, , larger]) => larger);
     const detailed = rows.some(([, kind]) => kind === 'detailed');
     return rows.map(([id, kind, larger, options]) => {
