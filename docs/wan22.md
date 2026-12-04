@@ -17,7 +17,7 @@ unchanged. In Wan mode FreeVideo never downloads, loads or runs a MiniMax H3 / V
 | Size | Up to 0.9 MP: 1280 × 704 at 16:9, 704 × 1280 portrait, 928 × 928 square; sides in multiples of 32 |
 | Quality | Light 20 steps, Medium 30 (default), High 40, Max 50; one pass |
 | Sound | None: the video has a silent audio track |
-| 4K and fast upscale of a finished video | Offered (Real-ESRGAN, as in H3 mode); not yet tried in Wan mode |
+| 4K and fast upscale of a finished video | Yes (Real-ESRGAN, as in H3 mode): 2 s at 960 × 544 to 3840 × 2176 in 17 s |
 
 A larger size or longer length than Wan makes is made at Wan's largest size of the same shape and its longest
 length, and FreeVideo says so ("Wan 2.2 makes 1280 × 704 instead of 1344 × 768 and 5.04 s instead of 10.0 s").
