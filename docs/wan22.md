@@ -83,6 +83,13 @@ folder and `models/wan22/Wan2.2-TI2V-5B-Diffusers` in the engine folder.
 
 The FreeVideo launcher updates its own copy of FreeVideo automatically, which would replace this branch. Run Wan
 mode from a separate clone of the branch with its own ComfyUI and engine folder (FreeVideo's `FREEVIDEO_HOME`).
+Give it its own Python environments too (FreeVideo's ComfyUI and unified environments, their base Python, and
+`vendor/vdn/diffusers` under the engine folder, which MOSS-Image imports), so a launcher update cannot change them.
+Copies of an existing install work: point each copy's `pyvenv.cfg` `home` at the copied base Python, the unified
+environment's `__editable__.diffusers-*.pth` at the copied `diffusers/src`, and `python` and `comfy_python` in
+`machine.json` at the copied unified environment.
+
+The agent API's length range is still H3's: it accepts 1.625 s at the least, though Wan can make 0.7 s.
 
 ## Command line
 
