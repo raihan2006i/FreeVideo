@@ -143,7 +143,7 @@ by keeping upstream's new code and putting the branch back at the top of the fun
 | `freevideo_engine/agent/jobs.py`, `agent/routes.py` | the agent API's refusals, long-video message and plan |
 | `freevideo_engine/agent/errors.py`, `image_gen/failure.py` | the `model_license` and `stems_license` errors |
 | `freevideo_engine/image_gen/service.py`, `image_model.py`, `stems/service.py` | the licence rules for picture and sound models |
-| `web/studio.js`, `studio_size.js`, `capability_view.js`, `sampling_effort.js`, `freevideo.js`, `glass/media_tray.js`, `image_generation.js`, `editor_stems.js` | Wan's sizes, lengths and levels, and hiding what Wan cannot take |
+| `web/studio.js`, `studio_size.js`, `capability_view.js`, `sampling_effort.js`, `freevideo.js`, `glass/media_tray.js`, `glass/advanced_tray.js`, `studio_columns.js`, `studio_extend.js`, `image_generation.js`, `editor_stems.js` | Wan's sizes, lengths and levels, and hiding what Wan cannot take |
 
 After a rebase, also check whether upstream added a new feature to the Create panel or the agent API that Wan cannot
 do: it then needs a refusal in `wan_bridge.check_request` or `check_media`, and hiding in the page.
