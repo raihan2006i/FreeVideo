@@ -58,7 +58,7 @@ import { requestText, shownRewrite } from './prompt_sections.js';
 import { createRequestAssets, enabledLoras, referenceFiles } from './request_assets.js';
 import { promptDraftTrouble, rememberPromptDraft, restorePromptDraft, savePromptDraft, trackPromptDraft, watchPromptDraftTrouble } from './prompt_draft.js';
 import { canvasDimensions, imageSizeSelection } from './studio_size.js';
-import { MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, WAN } from './video_engine.js';
+import { MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN } from './video_engine.js';
 import { createCapabilityView, capabilityContext, setupNote } from './capability_view.js';
 import { createOtherUsageNotice } from './other_usage.js';
 import { openEditorView } from './editor_loader.js';
@@ -1000,6 +1000,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
     };
     showDraftTrouble(promptDraftTrouble()); cleanup.push(watchPromptDraftTrouble(showDraftTrouble));
     const promptTools = el('div', null, 'fv-prompt-tools'); promptTools.append(draftNote, mention); promptEditor.append(promptTools);
+    if (WAN) mention.hidden = true;  // Wan 2.2 mode takes no @-picked references or characters
     cleanup.push(() => references.dispose());
     const terms = attachTermSuggest(prompt, {t, host: dialog, suppressed: () => !!mentionAt(prompt.value, prompt.selectionStart, prompt.selectionEnd, handleNames(castChoices()))});
     cleanup.push(() => terms.dispose());
@@ -1414,7 +1415,8 @@ export function openStudio(node, {extendFrom = null} = {}) {
         ensureSwapLora(info?.toggled === true).then(problem => { if (problem && !swapDownload.shown) swapPanel?.notify(problem); });
         window.dispatchEvent(new CustomEvent('freevideo-media', {detail: mediaNode.id}));
     }
-    if (mediaNode?.freevideoCreateMediaEditor) {
+    // Replace person runs on MiniMax H3 (its LoRA and a source video): not offered in Wan 2.2 mode.
+    if (mediaNode?.freevideoCreateMediaEditor && !WAN) {
         const swap = swapPanel = createReplacePerson({t, api, media: mediaNode, mount: mediaMount, view, onChange: swapChanged, extra: swapDownload.element});
         cleanup.push(() => swap.dispose());
         if (swapState(mediaNode)) mediaDetails.open = true;
@@ -2810,7 +2812,8 @@ export function openStudio(node, {extendFrom = null} = {}) {
     liftMenu(keyMore, keyMenu);
     const syncKeyMore = () => {
         const state = passState();
-        keyMore.hidden = runMode !== 'single' || videoMissing || Boolean(state.hidden.preview) || Boolean(extension.source);
+        // Wan 2.2 mode has no preview, so the menu would offer nothing but Generate video.
+        keyMore.hidden = WAN || runMode !== 'single' || videoMissing || Boolean(state.hidden.preview) || Boolean(extension.source);
         for (const b of keyChoices) setAttr(b, 'aria-pressed', String((b.dataset.choice === 'preview') === (state.mode === 'preview')));
         keyChoices[1].disabled = state.disabled.preview && !(state.mode === 'preview');
         keyMenuWhy.hidden = !fastOn() && !previewStepsWrong(); keyMenuWhy.textContent = fastOn() ? fastRowWords() : previewStepsWrong() ? previewNeedsSteps() : '';
@@ -3899,7 +3902,10 @@ export function openStudio(node, {extendFrom = null} = {}) {
     const sayLevel = tier => {
         const parts = !!tier?.fast && fastParts() && levelsInColumn();
         if (parts) levelUse.dataset.tone = 'warning'; else delete levelUse.dataset.tone;
-        const said = parts ? fastPartsWords() : tier?.fast && fastParts() ? '' : tier?.fast && fastPack.needs() ? fastPack.needs() : tier?.name === 'Light' && effort.levels().some(level => level.fast) ? t('Quick, for trying ideas', '速度较快，适合试效果') : tier ? t(...(LEVEL_WORDS[tier.name] || ['', ''])) : t('Custom steps', '自定义步数');
+        // Wan 2.2 mode: the level's own words, then the steps Wan runs for it (/freevideo/video-model's levels).
+        const wanSteps = WAN && tier ? (tier.wanSteps || VIDEO_ENGINE.levels?.[String(tier.name).toLowerCase()]) : 0;
+        const said = wanSteps ? t(...(LEVEL_WORDS[tier.name] || ['', ''])) + ' · ' + t('{steps} steps with Wan 2.2', 'Wan 2.2 {steps} 步', { steps: wanSteps })
+            : parts ? fastPartsWords() : tier?.fast && fastParts() ? '' : tier?.fast && fastPack.needs() ? fastPack.needs() : tier?.name === 'Light' && effort.levels().some(level => level.fast) ? t('Quick, for trying ideas', '速度较快，适合试效果') : tier ? t(...(LEVEL_WORDS[tier.name] || ['', ''])) : t('Custom steps', '自定义步数');
         if (levelUse.textContent !== said) levelUse.textContent = said;
     };
     effortPointed = tier => sayLevel(tier || qualityLevel());
@@ -3956,7 +3962,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
     if (body.dataset.cols === '3') controls.prepend(body.foldLeft), controls.append(body.settingsRail);
     if (body.dataset.cols === '3') {
         const part = id => consoleUI.chip(id);
-        columns = layoutColumns({t, controls, consoleUI, fold: body.foldLeft, rail: body.settingsRail, parts: {media: part('media'), mention, enhance: enhancer.chip,
+        columns = layoutColumns({t, controls, consoleUI, fold: body.foldLeft, rail: body.settingsRail, parts: {media: part('media'), mention: WAN ? null : mention, enhance: enhancer.chip,
             enhanceStatus: enhancer.element.querySelector('.fv-enhance-status'), size: framePicker.element,
             duration: stepper.element, quality: effort.element, pass: passMode, runbar,
             // The level's line and the Fast level's download row stand under the levels, as in the Quality window (the column has no such window).

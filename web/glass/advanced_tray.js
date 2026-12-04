@@ -10,6 +10,7 @@ import {TIPS} from '../tooltip_copy.js';
 import {randomSeed} from '../studio_queue.js';
 import './tray_pop.js';
 import { LANGUAGE, translator } from '../i18n.js';
+import { WAN } from '../video_engine.js';
 
 const make = (tag, cls, text) => { const element = document.createElement(tag); if (cls) element.className = cls; if (text != null) element.textContent = text; return element; };
 const say = (tray, en, zh, values) => translator(tray.fvAtChinese)(en, zh, values);
@@ -287,8 +288,14 @@ function mark(tray) {
     const warning = steps && body.querySelector(':scope > p[id^="fv-sampling-warning"]');
     const sections = [markRunMode(tray, dialog)].filter(Boolean);
     if (seed) sections.push(markSeed(tray, seed));
-    if (length) sections.push(markLength(tray, length));
-    if (steps) sections.push(markSteps(tray, steps, warning));
+    if (WAN) {
+        // Wan 2.2 mode: one video of at most 5 s, its steps set by the Quality level, so no Long video or Sampling steps.
+        // A style, not `hidden`: the panel sets `hidden` on these itself as its own state changes.
+        for (const node of [length, steps, warning]) if (node) node.style.display = 'none';
+    } else {
+        if (length) sections.push(markLength(tray, length));
+        if (steps) sections.push(markSteps(tray, steps, warning));
+    }
     // Sections in reading order at the top; anything else the panel adds later stays below them, as it was.
     let at = null;
     for (const section of sections) { if (at) at.after(section); else if (body.firstElementChild !== section) body.prepend(section); at = section; }

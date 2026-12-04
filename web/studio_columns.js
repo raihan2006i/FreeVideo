@@ -2,6 +2,7 @@
 // stand here as sections, top to bottom, in the order of the picture view's left column. Nothing is rebuilt: the same
 // elements move, so every handler and the saved values stay where they were.
 import { button as railButton, section as ivSection } from './image_view_ui.js';
+import { WAN } from './video_engine.js';
 const el = (cls, tag = 'div') => { const e = document.createElement(tag); e.className = cls; return e; };
 
 export function layoutColumns({t, controls, consoleUI, parts, fold, rail}) {
@@ -92,17 +93,19 @@ export function layoutColumns({t, controls, consoleUI, parts, fold, rail}) {
     const advanced = section('advanced', t('Advanced options', '高级选项'), 'sliders', trays, {fixed: false, open: false});
     // Opened at the foot of the column, the new rows would stand below the fold: bring the section's head to the top once it has grown.
     advanced.element.addEventListener('fv-iv-section', () => { if (advanced.isOpen()) setTimeout(() => advanced.element.scrollIntoView?.({block: 'start', behavior: 'smooth'}), 230); });
-    scroll.append(
+    scroll.append(...[
         // The rewrite's line stands right under the key row, by the rewrite key it is about.
         section('prompt', t('Prompt', '描述'), 'prompt', [prompt, tools, parts.enhanceStatus, bar, mediaTray].filter(Boolean), {fixed: true, actions: [promptTools].filter(Boolean)}).element,
         section('size', t('Frame & size', '画幅与尺寸'), 'size', [parts.size], {fixed: true}).element,
         section('duration', t('Duration', '时长'), 'clock', [parts.duration], {fixed: true}).element,
         section('quality', t('Quality', '质量'), 'gen', [parts.quality, ...(parts.qualityMore || [])], {fixed: true}).element,
-        section('pass', t('Second pass', '二采'), 'split', [parts.pass], {fixed: true}).element,
-        advanced.element);
+        // Wan 2.2 mode makes video in one pass: no Second pass section or rail icon.
+        WAN ? null : section('pass', t('Second pass', '二采'), 'split', [parts.pass], {fixed: true}).element,
+        advanced.element].filter(Boolean));
     // On the narrow rail every section has its own icon, in the column's order; it opens the drawer at that section.
     const railIcons = [['prompt', 'prompt', t('Prompt', '描述')], ['size', 'size', t('Frame & size', '画幅与尺寸')], ['duration', 'clock', t('Duration', '时长')],
-        ['quality', 'gen', t('Quality', '质量')], ['pass', 'split', t('Second pass', '二采')], ['advanced', 'sliders', t('Advanced options', '高级选项')]];
+        ['quality', 'gen', t('Quality', '质量')], ['pass', 'split', t('Second pass', '二采')], ['advanced', 'sliders', t('Advanced options', '高级选项')]]
+        .filter(([name]) => !(WAN && name === 'pass'));
     for (const [name, iconName, label] of railIcons) {
         rail.append(railButton('fv-iv-icon-btn fv-sc-rail-icon', {iconName, name: label, onClick: () => {
             const body = controls.closest('.fv-body'); body?.studioPanels?.setPanel('left', true);

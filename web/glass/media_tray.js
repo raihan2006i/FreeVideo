@@ -308,10 +308,12 @@ function markKeys(panel, toolbar) {
     const [add, generate, audio] = toolbar.querySelectorAll(':scope > button');
     if (add && !add.classList.contains('fv-mt-add-key')) {
         add.classList.add('fv-mt-add-key');
-        add.dataset.fvMtHint = say(panel, 'Drop or choose images, video or audio', '拖入或选择图片、视频、音频');
+        add.dataset.fvMtHint = WAN ? say(panel, 'Drop or choose a first-frame image', '拖入或选择一张首帧图片')  // Wan 2.2 mode takes one image
+            : say(panel, 'Drop or choose images, video or audio', '拖入或选择图片、视频、音频');
         const picker = toolbar.querySelector(':scope > input[type=file]');
         if (picker) add.onclick = () => picker.click();
-        add.dataset.fvTipName = say(panel, 'Add', '添加'); add.dataset.fvTipUse = say(panel, 'Images, video or audio from this computer', '从电脑添加图片、视频或音频');
+        add.dataset.fvTipName = say(panel, 'Add', '添加'); add.dataset.fvTipUse = WAN ? say(panel, 'A first-frame image from this computer', '从电脑添加一张首帧图片')
+            : say(panel, 'Images, video or audio from this computer', '从电脑添加图片、视频或音频');
     }
     generate?.classList.add('fv-mt-ai'); audio?.classList.add('fv-mt-audio');
     for (const [key, use] of [[generate, say(panel, 'Make a reference image from words', '用一句话生成一张参考图')], [audio, audio?.title]]) {
