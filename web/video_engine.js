@@ -25,6 +25,8 @@ export const WAN = OPEN_MODELS.includes(VIDEO_ENGINE.model);
 export const LTX = VIDEO_ENGINE.model === 'ltx23';
 // LTX-2.3 mode takes a last frame and middle frames besides the first frame (ltx_bridge.check_media); Wan 2.2 only a first.
 export const KEYFRAMES = LTX && VIDEO_ENGINE.keyframes === true;
+// What the model's licence asks of the person who publishes its videos (LTX-2.3 mode), shown with the quality level.
+export const ENGINE_NOTICE = WAN && typeof VIDEO_ENGINE.notice === 'string' ? VIDEO_ENGINE.notice : '';
 export const ENGINE_LABEL = WAN ? String(VIDEO_ENGINE.label || 'Wan 2.2') : 'MiniMax H3';
 // The size menu, in megapixels, and the size marked as recommended.
 export const SIZE_PRESETS = Object.freeze(WAN ? VIDEO_ENGINE.presets.map(Number) : [.5, .75, .98, 1.5, 2]);

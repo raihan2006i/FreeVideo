@@ -101,7 +101,8 @@ def write_report(output, request, engine, *, level=None, started=None, extra=Non
                              torch_peak_reserved_bytes=engine.get('peak_vram_reserved_bytes')),
                   resources=dict(ram=dict(process_tree_peak_guard_bytes=engine.get('peak_private_bytes'),
                                           ram_guard_metric='private')),
-                  license='LTX-2 Community License Agreement; label published videos as AI-generated')
+                  license='LTX-2 Community License Agreement (5 January 2026); free for entities under '
+                          'USD 10 million annual revenue; say published videos are AI-generated')
     if level:
         report['level'] = level
     if started is not None:

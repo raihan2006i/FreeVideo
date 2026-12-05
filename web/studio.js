@@ -58,7 +58,7 @@ import { requestText, shownRewrite } from './prompt_sections.js';
 import { createRequestAssets, enabledLoras, referenceFiles } from './request_assets.js';
 import { promptDraftTrouble, rememberPromptDraft, restorePromptDraft, savePromptDraft, trackPromptDraft, watchPromptDraftTrouble } from './prompt_draft.js';
 import { canvasDimensions, imageSizeSelection } from './studio_size.js';
-import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES } from './video_engine.js';
+import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE } from './video_engine.js';
 import { createCapabilityView, capabilityContext, setupNote } from './capability_view.js';
 import { createOtherUsageNotice } from './other_usage.js';
 import { openEditorView } from './editor_loader.js';
@@ -3907,6 +3907,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
         const said = wanSteps ? t(...(LEVEL_WORDS[tier.name] || ['', ''])) + ' · ' + t('{steps} steps with {model}', '{model} {steps} 步', { steps: wanSteps, model: ENGINE_LABEL })
             : parts ? fastPartsWords() : tier?.fast && fastParts() ? '' : tier?.fast && fastPack.needs() ? fastPack.needs() : tier?.name === 'Light' && effort.levels().some(level => level.fast) ? t('Quick, for trying ideas', '速度较快，适合试效果') : tier ? t(...(LEVEL_WORDS[tier.name] || ['', ''])) : t('Custom steps', '自定义步数');
         if (levelUse.textContent !== said) levelUse.textContent = said;
+        if (ENGINE_NOTICE && levelUse.title !== ENGINE_NOTICE) levelUse.title = ENGINE_NOTICE;
     };
     effortPointed = tier => sayLevel(tier || qualityLevel());
     const paintQuality = () => {

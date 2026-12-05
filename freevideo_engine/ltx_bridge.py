@@ -19,6 +19,9 @@ from .ltx_generate import failure_message, ltx_model, ltx_python, worker_command
 from .monitoring import save
 
 LABEL = 'LTX-2.3'
+# The LTX-2 Community License Agreement (5 January 2026, Attachment A item 5) asks that generated content is not
+# placed anywhere without saying plainly that it is machine generated. Said when a video is saved, and in docs/ltx23.md.
+AI_LABEL = 'Say it is AI-generated wherever you publish it (LTX-2 Community License).'
 WORKER_ALLOCATOR = 'backend:native,expandable_segments:True'
 NOT_AVAILABLE = 'is not available with LTX-2.3.'
 # Said when a video longer than one part is asked for and parts cannot be run here (no chain runner).
@@ -431,7 +434,7 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
             state['workflow_in_video'] = embed_comfy_metadata(output, **comfy_metadata)
         state.update(status='complete', request_seconds=report.get('request_seconds'),
                      engine_report=str(run / 'video.engine.json'))
-        send_progress({'label': 'Video saved (LTX-2.3, with sound)', 'phase': 'complete', 'done': steps,
+        send_progress({'label': 'Video saved (LTX-2.3, with sound). ' + AI_LABEL, 'phase': 'complete', 'done': steps,
                        'total': steps})
         try:
             from .comfy_capabilities import changed

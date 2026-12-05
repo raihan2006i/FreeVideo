@@ -109,6 +109,10 @@ Report bugs in [GitHub Issues](https://github.com/FlashML-org/FreeVideo/issues),
 
 This branch can make video with [Wan 2.2 TI2V-5B](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers) (Apache-2.0) instead of MiniMax H3, for places H3's licence does not cover. Set `FREEVIDEO_VIDEO_MODEL=wan22` before starting FreeVideo; unset, FreeVideo is unchanged. In Wan mode no MiniMax H3 / VDN file is downloaded, loaded or run. Wan 2.2 makes silent videos of up to 5 s at up to 1280 × 704, from text or from a first-frame picture; features it cannot do give a plain message. Setup, limits, licences and how to update from upstream: [docs/wan22.md](docs/wan22.md).
 
+## LTX-2.3 mode (this branch)
+
+This branch can also make video **with sound** with [LTX-2.3 Distilled](https://huggingface.co/diffusers/LTX-2.3-Distilled-Diffusers) from Lightricks. Set `FREEVIDEO_VIDEO_MODEL=ltx23` before starting FreeVideo; unset, FreeVideo is unchanged, and no MiniMax H3 / VDN file is downloaded, loaded or run in LTX mode. It makes videos of 1 to 10 s at up to 1280 × 704 (longer ones in parts), from text, first, last and middle frames, and can extend a video. LTX-2.3 is under the LTX-2 Community License Agreement: free under USD 10 million annual revenue, and published videos must be marked as AI-generated. Setup, limits, speed and the licence in more detail: [docs/ltx23.md](docs/ltx23.md).
+
 ## Citation
 
 FreeVideo is based on VDN-H3. If you use FreeVideo in your research, please cite the [Video DeltaNet paper](https://arxiv.org/abs/2609.20744):

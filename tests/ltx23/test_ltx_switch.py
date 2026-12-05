@@ -260,11 +260,11 @@ class NoH3Weights(unittest.TestCase):
     and Wan mode's own reviewed helpers (wan_worker's memory sampler and first-frame fit, wan_prompt's sections)."""
     ALLOWED = {'adaptive', 'agent.schema', 'chain_plan', 'comfy_bridge', 'comfy_capabilities', 'comfy_continuation',
                'comfy_environment', 'comfy_metadata', 'comfy_progress', 'gpu_pool', 'locking', 'ltx_bridge',
-               'ltx_devices', 'ltx_generate', 'ltx_resident',
+               'ltx_devices', 'ltx_generate', 'ltx_resident', 'ltx_worker',
                'ltx_geometry', 'ltx_prompt', 'monitoring', 'private_refs', 'processes', 'prompt_vlm.receipt',
                'sampling_progress', 'video_model', 'wan_capabilities', 'wan_generate', 'wan_prompt', 'wan_worker'}
     MODULES = ('ltx_bridge.py', 'ltx_generate.py', 'ltx_geometry.py', 'ltx_capabilities.py', 'ltx_prompt.py',
-               'ltx_worker.py', 'ltx_devices.py', 'ltx_resident.py')
+               'ltx_worker.py', 'ltx_devices.py', 'ltx_resident.py', 'ltx_provision.py')
 
     def test_imports(self):
         for name in self.MODULES:

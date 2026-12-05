@@ -1,0 +1,189 @@
+# LTX-2.3 mode
+
+FreeVideo normally makes video with MiniMax H3 (through VDN-H3). In **LTX-2.3 mode** it makes video with
+[LTX-2.3 Distilled](https://huggingface.co/diffusers/LTX-2.3-Distilled-Diffusers) from Lightricks instead: video
+**with sound** from one model. The rest of FreeVideo stays: the Create panel, Creations, the editor and the agent API.
+
+One switch turns it on: the environment variable `FREEVIDEO_VIDEO_MODEL=ltx23`. Unset (or `h3`), FreeVideo is
+unchanged. In LTX mode FreeVideo never downloads, loads or runs a MiniMax H3 / VDN file. Wan 2.2 mode
+(`FREEVIDEO_VIDEO_MODEL=wan22`, [docs/wan22.md](wan22.md)) is a separate mode and is unchanged by this one.
+
+## Licence: read this first
+
+LTX-2.3's weights are under the **LTX-2 Community License Agreement** (5 January 2026,
+[LICENSE-2](https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2)), not an open-source licence. In short, as
+the text reads (it is the text that counts, not this summary):
+
+- **Free, worldwide, for any purpose** for a person or company with annual revenue under **USD 10 million**,
+  counting every company under common control. At or above that, a paid commercial agreement with Lightricks is
+  needed. No country is excluded, apart from sanctioned ones.
+- **Say that published videos are AI-generated.** The licence's Attachment A does not allow placing generated
+  content anywhere without stating plainly that it is machine generated. FreeVideo reminds you of this when a video
+  is saved and on the Create panel's quality line.
+- Lightricks claims no rights in your videos; you are responsible for what you make and how it is used (no
+  defamation, harassment, impersonation without consent, or false information meant to harm).
+- An **Acceptable Use Policy** applies, and Lightricks may update the model and its terms; the licence asks you to
+  use the latest version.
+- Commercially, the model may not be used to train another model or in a product that competes with Lightricks'
+  own.
+- Sharing the weights (or a changed copy) means passing on the licence and its use restrictions.
+
+Like Wan mode, LTX mode keeps FreeVideo's picture and sound models to permissive ones by default (MiniMax H3 Image
+hidden; Qwen-Image 2.1 and Bandit Plus off unless `FREEVIDEO_ALLOW_NONCOMMERCIAL=1`).
+
+## What LTX-2.3 mode does
+
+| | LTX-2.3 mode |
+|---|---|
+| Text to video | Yes, with sound (voices, effects, ambience) from the prompt |
+| First frame | Yes (cropped to the video's shape) |
+| Last frame and middle frames | Yes: a last frame, and up to three middle frames between a first and a last frame |
+| Extend a video | Yes: the new part carries on from the previous video's last 0.7 s |
+| Length | 1 to 10 s in one generation (8n+1 frames at 24 fps, at most 241); longer videos are made in parts of up to about 9 s, each continuing the last |
+| Size | Up to 0.86 MP: 1280 × 704 at 16:9, 704 × 1280 portrait; sides in multiples of 32 |
+| Quality | One recipe: the distilled model's 8 steps, no guidance pass (every level runs it) |
+| 4K and fast upscale of a finished video | Yes (Real-ESRGAN, the same code as H3 mode; not timed in LTX mode) |
+
+A larger size or longer single generation than LTX makes is made at its largest size of the same shape and its
+longest length, and FreeVideo says so ("LTX-2.3 makes 1280 × 704 instead of …").
+
+These H3 features give a plain "… is not available with LTX-2.3" message instead: preview and upscaling a preview,
+the detailed 1.5× upscale, Fastest mode, reference pictures, clips and audio, character cards, LoRAs, depth
+references, and the film's first frame or a voice as a reference. The Create panel hides the controls for them.
+
+**Known limits.** Each part of a long or extended video makes its own sound, so a join can sometimes be heard. A
+part can be a few frames longer or shorter than planned, as LTX lengths come in steps of 8 frames. A middle frame
+guides the video more loosely than a first or last frame, which it matches almost exactly.
+
+## Speed and memory
+
+Measured on a PC with an RTX 3060 12 GB, an RTX 3060 Ti 8 GB and 40 GB of RAM, for 5 s at 544 × 960 with sound:
+
+| | Time |
+|---|---|
+| One video, models loaded fresh (one card, or keeping off) | about 5 minutes (314 s) |
+| Loading the models in advance (the Create panel's warm-up) | 91 s (185 s the very first time, making the 4-bit text encoder) |
+| Each video while the models are kept loaded | 148 to 161 s |
+| With a last frame, or first, middle and last frames | about 170 s kept (145 s of sampling instead of 125 s) |
+| 16 s video in two parts | about 11 minutes |
+
+Sampling is about 15 s a step and does not get faster with a second card; what the setup below changes is the
+loading time and how much memory a video needs.
+
+- **Kept models.** After a video the worker keeps the models loaded for 15 minutes
+  (`FREEVIDEO_LTX_KEEP_SECONDS`, 0 turns it off). It gives the memory back sooner when free RAM drops under
+  4 GB, when a picture or another task needs it, or when FreeVideo is asked to unload. Kept, it holds about 38 GB
+  committed and leaves about 8 GB of RAM free on a 40 GB PC. Loading peaked at 55.5 GB committed for the whole
+  PC (RAM plus page file), so leave Windows' page file free to grow.
+- **A second card** (6 GB or more, Ampere or newer) holds the text encoder in 4-bit (Gemma 3 12B, nf4 via
+  bitsandbytes), which is what lets the models stay loaded on 40 GB of RAM. Without a second card, the text encoder
+  runs in its own short-lived process before each video, and a second card can instead hold the last transformer
+  blocks. `FREEVIDEO_LTX_SECOND_GPU`: `auto` (default), `off`, or a card's index or UUID.
+  `FREEVIDEO_LTX_TEXT_ENCODER`: `auto` (default), `4bit` or `full`.
+- The 4-bit text encoder is made once from the model's own and saved beside it as
+  `<model folder>-text-encoder-nf4` (7.8 GB; or `FREEVIDEO_LTX_ENCODER_CACHE`). Its prompts match the full encoder
+  to a cosine similarity of 0.999, and videos made with either looked the same in side-by-side tests.
+
+## Setup
+
+LTX runs in its own Python environment, apart from FreeVideo's (the same one as Wan mode's works), and its
+weights are about 88 GB.
+
+1. **Python environment** (tested with Python 3.13; on Windows torch 2.13 with CUDA 13.0):
+
+   ```
+   python -m venv .venv
+   .venv\Scripts\python -m pip install torch==2.13.0 torchvision==0.28.0 --index-url https://download.pytorch.org/whl/cu130
+   .venv\Scripts\python -m pip install diffusers==0.43.0 transformers==5.25.0 accelerate==1.16.0 safetensors==0.8.0 ^
+       huggingface_hub sentencepiece pillow av imageio imageio-ffmpeg psutil numpy bitsandbytes==0.50.2
+   ```
+
+   `bitsandbytes` is needed only for the 4-bit text encoder on a second card.
+
+2. **Weights.** `ltx_provision` downloads the model (with `--download`), checks it, optionally makes the 4-bit text
+   encoder now (`--encoder-copy`, otherwise it is made on first use), and writes `ltx_model` and `ltx_python` into
+   the engine's `machine.json`:
+
+   ```
+   .venv\Scripts\python -m freevideo_engine.ltx_provision --root <FreeVideo engine folder> [--model <folder>] --download [--encoder-copy]
+   ```
+
+3. **Start FreeVideo with the switch on**, for example in the script that starts ComfyUI:
+
+   ```
+   set FREEVIDEO_VIDEO_MODEL=ltx23
+   ```
+
+   Run one FreeVideo at a time on a graphics card. A fast NVMe disk helps: the model is read from disk on every
+   cold start.
+
+Instead of `machine.json`, `FREEVIDEO_LTX_PYTHON` and `FREEVIDEO_LTX_MODEL` can name the Python and the model folder;
+without either, FreeVideo uses Wan mode's Python if set, else `.venv` in its source folder, and
+`models/ltx23/LTX-2.3-Distilled-Diffusers` in the engine folder.
+
+As with Wan mode, the FreeVideo launcher updates its own copy of FreeVideo automatically, which would replace this
+branch: run LTX mode from a separate clone with its own ComfyUI, engine folder and Python environments
+([docs/wan22.md](wan22.md#setup) describes how).
+
+## Command line
+
+```
+freevideo generate --prompt-file prompt.txt --out video.mp4 --seconds 5 --width 544 --height 960 [--image first.png]
+```
+
+With the switch on, `freevideo generate` runs LTX-2.3. `ltx_proof.py` in the repository root is the standalone
+script the port started from.
+
+## How it is built
+
+New files hold the LTX engine; existing files only branch on the switch.
+
+- `freevideo_engine/video_model.py`: the switch (`ltx_mode()`, `open_mode()` for either Wan or LTX).
+- `ltx_geometry.py`: LTX's frame counts, sizes, the 8-step recipe and the continued part's canvas.
+- `ltx_worker.py`: the LTX pipelines in the LTX Python (fp8 transformer streamed a block at a time, framewise VAE
+  decoding, the text encoder in a child process or kept in 4-bit on a second card, keyframes, continuing a video,
+  `--serve` for a kept worker).
+- `ltx_resident.py`: the kept worker in ComfyUI's process: idle limit, giving memory back, the warm-up's preload.
+- `ltx_bridge.py`: the Create panel's and the agent API's generate call in LTX mode, refusals, the agent plan.
+- `ltx_generate.py`: the command line, the worker request and the run report.
+- `ltx_capabilities.py`: the sizes, lengths and time estimates the page shows, and the licence notice.
+- `ltx_devices.py`: which second card to use. `ltx_prompt.py`: FreeVideo's sectioned prompt as one description.
+- `ltx_provision.py`: download, the 4-bit text encoder copy, `machine.json`.
+
+Tests (no GPU or model needed), from the repository root with FreeVideo's Python:
+
+```
+python -B -m unittest discover -s tests/ltx23
+```
+
+They check that with the switch off each branch point behaves as upstream, and with it on that generation goes to
+LTX, refusals name the feature, the kept worker and warm-up behave, keyframes land on their frames, and the LTX
+modules import nothing that reads H3 / VDN weights.
+
+## Updating from upstream FreeVideo
+
+The `ltx23` branch is kept as commits on top of the `wan22` branch, which is on top of upstream `main`. Rebase
+`wan22` first ([docs/wan22.md](wan22.md#updating-from-upstream-freevideo)), then:
+
+```
+git switch ltx23
+git rebase wan22
+python -B -m unittest discover -s tests/ltx23
+python -B -m unittest discover -s tests/wan22
+```
+
+Besides the files Wan mode branches in, LTX mode adds a few lines, each starting with `ltx_mode()` (or `LTX` /
+`KEYFRAMES` from `video_engine.js` in the page):
+
+| File | What the LTX branch does |
+|---|---|
+| `freevideo_engine/continuation.py` | continuing a video is available (`supported()`); H3's part previews are not |
+| `freevideo_engine/agent/length.py` | one generation is at most 241 frames, so long videos are planned in LTX-sized parts |
+| `freevideo_engine/comfy_nodes.py` | a continued part keeps its last and middle frames as keyframes |
+| `freevideo_engine/comfy_residency.py`, `resident_process.py` | unloading also gives back the kept LTX worker |
+| `freevideo_engine/video_warm.py` | the Create panel's warm-up loads the LTX models; a picture cancels it |
+| `freevideo_engine/gpu_pool.py` | one LTX video uses every card, so no one-video-per-card queue |
+| `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice |
+
+After a rebase, also check whether upstream added a new feature to the Create panel or the agent API that LTX cannot
+do: it then needs a refusal in `ltx_bridge.check_request` or `check_media`, and hiding in the page.
