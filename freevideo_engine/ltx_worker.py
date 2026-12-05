@@ -581,13 +581,21 @@ def pipeline(request, torch, device, metrics, ram, second, keep, count=True):
             metrics['second_gpu'] = dict(KEPT['second_gpu'])
         hit = True
     if type(pipe) is not kind:
-        pipe = kind(**pipe.components)
+        pipe = switch(pipe, kind)
         if keep:
             KEPT['pipe'] = pipe
     if keep and count:
         KEPT['videos'] = KEPT.get('videos', 0) + 1
         metrics['kept'] = dict(reused=hit, video=KEPT['videos'])
     return pipe, hit
+
+
+def switch(pipe, kind):
+    """The same loaded parts as a pipeline of another kind (text to video, or with keyframes). Each kind takes only
+    its own parts: the keyframe pipeline has an audio scheduler the text-to-video one does not accept."""
+    import inspect
+    accepted = inspect.signature(kind.__init__).parameters
+    return kind(**{name: part for name, part in pipe.components.items() if name in accepted})
 
 
 def drop_kept(torch, keep_encoder=False):

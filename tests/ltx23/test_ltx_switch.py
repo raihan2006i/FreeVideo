@@ -295,6 +295,22 @@ class Cards(unittest.TestCase):
             self.assertIs(autopilot_shot(shot), shot)
             self.assertEqual(drama.cast_references(play, shot, cards)['references'][0]['file'], 'a.png')
 
+    def test_kept_pipeline_switches_kind(self):
+        # Extend (keyframe pipeline, which has an audio scheduler) then a text-to-video request, and back.
+        from freevideo_engine.ltx_worker import switch
+
+        class Text:
+            def __init__(self, scheduler, vae):
+                self.components = dict(scheduler=scheduler, vae=vae)
+
+        class Keyframes:
+            def __init__(self, scheduler, vae, audio_scheduler=None):
+                self.components = dict(scheduler=scheduler, vae=vae, audio_scheduler=audio_scheduler)
+
+        text = switch(Keyframes('s', 'v', 'a'), Text)
+        self.assertEqual((type(text), text.components), (Text, dict(scheduler='s', vae='v')))
+        self.assertEqual(switch(text, Keyframes).components, dict(scheduler='s', vae='v', audio_scheduler=None))
+
     def test_card_requests_have_text_lengths(self):
         with environment({video_model.ENV: 'ltx23'}):
             cards, text = (ltx_capabilities.build(task=task, size=(960, 544)) for task in ('ref2va', 't2va'))
