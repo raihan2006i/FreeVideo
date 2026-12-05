@@ -27,6 +27,16 @@ LONG_VIDEO_NEXT = ('Ask for %d seconds or less, or make several videos and join 
                    % (ltx_geometry.MAX_FRAMES // ltx_geometry.FPS))
 
 
+def second_card(main):
+    """ltx_devices.second_gpu for the ComfyUI process; a card that cannot be read leaves the video on one card."""
+    try:
+        from .ltx_devices import second_gpu
+        return second_gpu(main)
+    except Exception:  # noqa: BLE001 -- one card still makes the video
+        logging.getLogger(__name__).warning('LTX-2.3: no second GPU', exc_info=True)
+        return None
+
+
 def _refuse(what):
     raise ValueError('%s %s' % (what, NOT_AVAILABLE))
 
@@ -188,6 +198,10 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
     # The installation's card, as managed.py gives the H3 engine (testing.environment); a pool's own binding wins.
     if not environment.get('CUDA_VISIBLE_DEVICES') and machine.get('gpu_uuid'):
         environment['CUDA_VISIBLE_DEVICES'] = machine['gpu_uuid']
+    # A second card holds and runs the last transformer blocks (ltx_devices); the worker sees it as cuda:1.
+    second = second_card(environment.get('CUDA_VISIBLE_DEVICES', ''))
+    if second:
+        environment['CUDA_VISIBLE_DEVICES'] += ',' + second.uuid
     for key in ('FREEVIDEO_RUNTIME_LOCK_FD', 'FREEVIDEO_RUNTIME_LOCK_HANDLE'):
         environment.pop(key, None)
     run = Path(output_directory).resolve() / 'FreeVideo' / time.strftime('%Y-%m-%d', time.gmtime()) / uuid.uuid4().hex
@@ -210,6 +224,8 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
              'model': str(model)}
     if level:
         state['level'] = level
+    if second:
+        state['second_gpu'] = second.name
     try:
         from server import PromptServer
         prompt_id = getattr(PromptServer.instance, 'last_prompt_id', None)
@@ -255,7 +271,8 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
                 save(run / 'media.json', extra['media'])
                 from .private_refs import hold
                 hold('video:' + run.name, extra['media'])
-        request = worker_request(prompt, shape, steps, seed, output, run / 'video.engine.json', model, image=image)
+        request = worker_request(prompt, shape, steps, seed, output, run / 'video.engine.json', model, image=image,
+                                 second_gpu=second.name if second else None)
         if not request['prompt'] and allow_empty_prompt is not True:
             raise ValueError('The prompt is empty for LTX-2.3.')
         save(staged, request)

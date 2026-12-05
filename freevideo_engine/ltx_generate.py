@@ -62,7 +62,7 @@ def ltx_model(root=None, environ=None):
 
 
 def worker_request(prompt, shape, steps, seed, output, metrics, model, *, image=None, audio='generated',
-                   gpu_budget_bytes=None):
+                   gpu_budget_bytes=None, second_gpu=None):
     from .ltx_prompt import flatten
     request = dict(model=str(model), prompt=flatten(prompt), width=shape['width'], height=shape['height'],
                    frames=shape['frames'], steps=int(steps), seed=int(seed), output=str(output), metrics=str(metrics),
@@ -71,6 +71,8 @@ def worker_request(prompt, shape, steps, seed, output, metrics, model, *, image=
         request['image'] = str(image)
     if gpu_budget_bytes:
         request['gpu_budget_bytes'] = int(gpu_budget_bytes)
+    if second_gpu:
+        request['second_gpu'] = str(second_gpu)  # the worker's cuda:1 (ltx_devices)
     return request
 
 
@@ -165,16 +167,21 @@ def main(argv=None):
     output = args.out.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     metrics = output.with_suffix('.engine.json')
-    request = worker_request(prompt, shape, count, args.seed, output, metrics, model,
-                             image=args.image.resolve() if args.image else None,
-                             audio='none' if args.no_audio else 'generated')
-    staged = output.with_suffix('.ltx-request.json')
-    save(staged, request)
-    started = time.monotonic()
     env = dict(os.environ, PYTHONPATH=str(source), PYTHONUNBUFFERED='1', PYTHONUTF8='1')
     gpu = _machine(root).get('gpu_uuid') if root else None
     if not env.get('CUDA_VISIBLE_DEVICES') and gpu:
         env['CUDA_VISIBLE_DEVICES'] = gpu
+    from .ltx_devices import second_gpu
+    second = second_gpu(env.get('CUDA_VISIBLE_DEVICES', ''))
+    if second:
+        env['CUDA_VISIBLE_DEVICES'] += ',' + second.uuid
+    request = worker_request(prompt, shape, count, args.seed, output, metrics, model,
+                             image=args.image.resolve() if args.image else None,
+                             audio='none' if args.no_audio else 'generated',
+                             second_gpu=second.name if second else None)
+    staged = output.with_suffix('.ltx-request.json')
+    save(staged, request)
+    started = time.monotonic()
     from . import processes
     from .locking import LOCK_ENV
     # Under managed.py the engine lease is already held: the worker inherits it rather than waiting on it.

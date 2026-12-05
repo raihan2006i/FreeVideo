@@ -224,14 +224,15 @@ class Sound(unittest.TestCase):
 
 class NoH3Weights(unittest.TestCase):
     """The LTX modules use only reviewed FreeVideo modules, none of which reads an H3 / VDN file: plumbing
-    (processes, locks, progress, reports, metadata, the input-file register), the bridge's lease and event helpers,
+    (processes, locks, the GPU list, progress, reports, metadata, the input-file register), the bridge's lease and event helpers,
     and Wan mode's own reviewed helpers (wan_worker's memory sampler and first-frame fit, wan_prompt's sections)."""
     ALLOWED = {'adaptive', 'agent.schema', 'comfy_bridge', 'comfy_capabilities', 'comfy_continuation',
-               'comfy_environment', 'comfy_metadata', 'comfy_progress', 'locking', 'ltx_bridge', 'ltx_generate',
+               'comfy_environment', 'comfy_metadata', 'comfy_progress', 'gpu_pool', 'locking', 'ltx_bridge',
+               'ltx_devices', 'ltx_generate',
                'ltx_geometry', 'ltx_prompt', 'monitoring', 'private_refs', 'processes', 'prompt_vlm.receipt',
                'sampling_progress', 'video_model', 'wan_capabilities', 'wan_generate', 'wan_prompt', 'wan_worker'}
     MODULES = ('ltx_bridge.py', 'ltx_generate.py', 'ltx_geometry.py', 'ltx_capabilities.py', 'ltx_prompt.py',
-               'ltx_worker.py')
+               'ltx_worker.py', 'ltx_devices.py')
 
     def test_imports(self):
         for name in self.MODULES:
@@ -262,3 +263,62 @@ class NoH3Weights(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SecondCard(unittest.TestCase):
+    """Phase 3: one LTX video uses a second card (ltx_devices), and the one-video-per-card pool is off."""
+    MAIN = 'GPU-aaaa'
+
+    def devices(self):
+        from freevideo_engine.gpu_pool import Device
+        return [Device(0, 'GPU-bbbb', 'RTX 3060 Ti', 8 * 2 ** 30, (8, 6)),
+                Device(1, self.MAIN, 'RTX 3060', 12 * 2 ** 30, (8, 6)),
+                Device(2, 'GPU-cccc', 'GTX 1080', 8 * 2 ** 30, (6, 1)),
+                Device(3, 'GPU-dddd', 'Small', 4 * 2 ** 30, (8, 9))]
+
+    def pick(self, **env):
+        from freevideo_engine.ltx_devices import second_gpu
+        card = second_gpu(env.pop('main', self.MAIN), env, self.devices())
+        return card and card.uuid
+
+    def test_auto_takes_a_large_enough_ampere_card(self):
+        self.assertEqual(self.pick(), 'GPU-bbbb')
+
+    def test_off_explicit_and_unreadable(self):
+        self.assertIsNone(self.pick(FREEVIDEO_LTX_SECOND_GPU='off'))
+        self.assertEqual(self.pick(FREEVIDEO_LTX_SECOND_GPU='3'), 'GPU-dddd')
+        self.assertIsNone(self.pick(FREEVIDEO_LTX_SECOND_GPU='GPU-nope'))
+        self.assertIsNone(self.pick(main=''))
+        self.assertIsNone(self.pick(main='0'))
+        self.assertIsNone(self.pick(main='GPU-aaaa,GPU-bbbb'))
+
+    def test_users_visibility_and_allow_list_but_not_freevideos_own_pin(self):
+        self.assertIsNone(self.pick(CUDA_VISIBLE_DEVICES=self.MAIN))  # the user's own choice: one card
+        self.assertEqual(self.pick(CUDA_VISIBLE_DEVICES=self.MAIN, FREEVIDEO_OWN_VISIBLE_DEVICES=self.MAIN),
+                         'GPU-bbbb')
+        self.assertIsNone(self.pick(FREEVIDEO_GPU_ALLOW='1'))
+        self.assertEqual(self.pick(FREEVIDEO_GPU_ALLOW='0,1'), 'GPU-bbbb')
+
+    def test_pool_is_off_in_ltx_mode_only(self):
+        from freevideo_engine.gpu_pool import pool_allowed
+        self.assertFalse(pool_allowed(dict(LTX)))
+        self.assertTrue(pool_allowed({video_model.ENV: 'wan22'}))
+        self.assertTrue(pool_allowed({}))
+
+    def test_blocks_on_the_second_card(self):
+        from freevideo_engine.ltx_worker import resident_count, second_card_reserve
+        gib = 2 ** 30
+        small = second_card_reserve(dict(width=544, height=960, frames=121))
+        large = second_card_reserve(dict(width=704, height=1280, frames=241))
+        self.assertLess(small, large)
+        self.assertEqual(resident_count(48, .37 * gib, 7.7 * gib, small), int((7.7 * gib - small) // (.37 * gib)))
+        self.assertEqual(resident_count(48, .37 * gib, 1 * gib, large), 0)
+        self.assertEqual(resident_count(48, .01 * gib, 80 * gib, small), 47)
+        self.assertEqual(resident_count(48, 0, 8 * gib, small), 0)
+
+    def test_worker_request_names_the_card(self):
+        from freevideo_engine.ltx_generate import worker_request
+        shape = dict(width=544, height=960, frames=121)
+        self.assertNotIn('second_gpu', worker_request('a cat', shape, 8, 1, 'o.mp4', 'm.json', 'model'))
+        self.assertEqual(worker_request('a cat', shape, 8, 1, 'o.mp4', 'm.json', 'model',
+                                        second_gpu='RTX 3060 Ti')['second_gpu'], 'RTX 3060 Ti')

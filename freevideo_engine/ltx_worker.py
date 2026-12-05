@@ -165,7 +165,56 @@ def load_transformer_fp8(folder, torch):
     return model.eval()
 
 
-def load(request, torch, device, metrics, ram=None):
+def second_card_reserve(request):
+    """Card memory the second card keeps free for one block's work: activations grow with the video's tokens.
+
+    Measured on an RTX 3060 Ti at 544 x 960 x 121 frames (8160 tokens): a block's work took more than 2.3 GB, so
+    14 resident blocks (5 GB) of a free 7 GB ran out. 384 KiB a token, plus 1 GiB for the inputs it is given."""
+    tokens = (request['width'] // 32) * (request['height'] // 32) * ((request['frames'] - 1) // 8 + 1)
+    return int(2 ** 30 + tokens * 384 * 1024)
+
+
+def resident_count(total_blocks, block_bytes, free_bytes, reserve_bytes):
+    """How many of the last transformer blocks the second card holds (at least one block stays streamed)."""
+    if block_bytes <= 0:
+        return 0
+    return max(0, min(total_blocks - 1, int((free_bytes - reserve_bytes) // block_bytes)))
+
+
+def on_card(torch):
+    """A transformer block that runs on another card: inputs go across once per step, the result comes back after
+    the last such block."""
+    class OnCard(torch.nn.Module):
+        def __init__(self, block, card, home, shared, first, last):
+            super().__init__()
+            self.block = block
+            self.card, self.home, self.shared, self.first, self.last = card, home, shared, first, last
+
+        def move(self, value):
+            if torch.is_tensor(value):
+                if value.device == self.card:
+                    return value
+                # The rotary embeddings, prompt and timestep tensors are the same objects for every block of a step.
+                hit = self.shared.get(id(value))
+                if hit is None or hit[0] is not value:
+                    hit = self.shared[id(value)] = (value, value.to(self.card))
+                return hit[1]
+            if isinstance(value, (tuple, list)):
+                return type(value)(self.move(item) for item in value)
+            return value
+
+        def forward(self, **kwargs):
+            if self.first:
+                self.shared.clear()
+            out = self.block(**{name: self.move(value) for name, value in kwargs.items()})
+            if self.last:
+                self.shared.clear()
+                out = tuple(item.to(self.home) if torch.is_tensor(item) else item for item in out)
+            return out
+    return OnCard
+
+
+def load(request, torch, device, metrics, ram=None, second=None):
     from diffusers import LTX2ImageToVideoPipeline, LTX2Pipeline
     emit('model_load_phase', phase='Loading video model', stage='engine')
     started = time.perf_counter()
@@ -177,9 +226,30 @@ def load(request, torch, device, metrics, ram=None):
                                 torch_dtype=torch.bfloat16)
     if ram is not None:
         ram.mark('video_model_read')
+    blocks = list(pipe.transformer.transformer_blocks)
+    resident = []
+    if second is not None:
+        # The last blocks live on the second card (ltx_devices) and run there; the rest stream to the first card.
+        free = torch.cuda.mem_get_info(second)[0]
+        size = sum(t.numel() * t.element_size() for t in list(blocks[-1].parameters()) + list(blocks[-1].buffers()))
+        count = resident_count(len(blocks), size, free, second_card_reserve(request))
+        metrics['second_gpu'] = dict(name=torch.cuda.get_device_name(second), free_bytes=free, block_bytes=size,
+                                     resident_blocks=count)
+        resident = blocks[len(blocks) - count:] if count else []
+    streamed = blocks[:len(blocks) - len(resident)]
+    pipe.transformer.transformer_blocks = torch.nn.ModuleList(streamed)
     # One block at a time: diffusers streams with use_stream only one block per group.
     pipe.transformer.enable_group_offload(onload_device=device, offload_device=torch.device('cpu'),
                                           offload_type='block_level', num_blocks_per_group=1, use_stream=True)
+    if resident:
+        OnCard = on_card(torch)
+        shared = {}
+        wrapped = []
+        for index, block in enumerate(resident):
+            block.to(second)
+            wrapped.append(OnCard(block, second, device, shared, index == 0, index == len(resident) - 1))
+        pipe.transformer.transformer_blocks = torch.nn.ModuleList(streamed + wrapped)
+        gc.collect()
     pipe.connectors.enable_group_offload(onload_device=device, offload_device=torch.device('cpu'),
                                          offload_type='leaf_level')
     for part in (pipe.vae, pipe.audio_vae, pipe.vocoder):
@@ -274,7 +344,11 @@ def generate(request):
 
         metrics['phase'] = 'load'
         save(request['metrics'], metrics)
-        pipe = load(request, torch, device, metrics, ram)
+        second = None
+        if request.get('second_gpu') and torch.cuda.device_count() > 1:
+            second = torch.device('cuda', 1)
+            torch.cuda.reset_peak_memory_stats(second)
+        pipe = load(request, torch, device, metrics, ram, second)
         ram.mark('after_load')
         emit('loaded', seconds=metrics['timings']['load_seconds'], resident_cache_hit=False,
              total=request['steps'], completed_steps=0)
@@ -323,6 +397,8 @@ def generate(request):
                                                 - metrics['timings']['sampling_seconds'])
         metrics['peak_vram_allocated_bytes'] = torch.cuda.max_memory_allocated()
         metrics['peak_vram_reserved_bytes'] = torch.cuda.max_memory_reserved()
+        if second is not None and 'second_gpu' in metrics:
+            metrics['second_gpu']['peak_reserved_bytes'] = torch.cuda.max_memory_reserved(second)
         rate = int(pipe.vocoder.config.output_sampling_rate)
         frames = video[0]
         sound = None if request.get('audio') == 'none' else audio[0].float().cpu().numpy()

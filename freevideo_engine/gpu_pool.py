@@ -145,6 +145,9 @@ def pool_allowed(env=None):
     env = os.environ if env is None else env
     if env.get('FREEVIDEO_MULTI_GPU', '').strip().lower() in OFF:
         return False
+    from .video_model import ltx_mode
+    if ltx_mode(env):
+        return False  # one LTX-2.3 video uses every card it can (ltx_devices); two at once do not fit in memory
     return windows() or os.name == 'posix'
 
 
