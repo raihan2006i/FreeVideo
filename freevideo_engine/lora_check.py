@@ -309,6 +309,11 @@ def check_installed_file(path):
     Unknown installation/manifest means the precision-independent check, never an
     assumed int8 warning. Only the precision leaves the server, not model paths.
     """
+    from .video_model import ltx_mode
+    if ltx_mode():
+        # LTX-2.3 LoRAs: their own folder and the LTX model's layers (ltx_lora); never this model's check.
+        from .ltx_lora import check_installed_file as ltx_check
+        return ltx_check(path)
     from .comfy_bridge import installation
     from .long_paths import io_path
     precision, targets = None, None
@@ -328,6 +333,10 @@ def check_installed_file(path):
 
 def require_usable(path):
     """Stop a request before generation starts when a LoRA cannot work with the model."""
+    from .video_model import ltx_mode
+    if ltx_mode():
+        from .ltx_lora import require_installed
+        return require_installed(path)
     result = check_installed_file(path)
     if not result['usable']:
         raise ValueError({'int8-unmergeable': INT8_UNMERGEABLE, 'acceleration': ACCELERATION, 'alpha': MIXED_RANK_ALPHA}.get(result['reason'], UNUSABLE))

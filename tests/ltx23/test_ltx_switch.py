@@ -185,7 +185,9 @@ class Refusals(unittest.TestCase):
                          ['t2v', 'i2v', 'l2v', 'fl2v'])
         with self.assertRaises(ValueError):
             ltx_bridge.check_media({'first': 'a.png', 'middle': [{'path': 'm.png', 'frame': 60}]})
-        for key, words in (('references', 'reference'), ('audio', 'audio'), ('loras', 'LoRA')):
+        loras = [{'path': 'x.safetensors', 'strength': 1}]
+        self.assertEqual(ltx_bridge.check_media({'loras': loras}), {'loras': loras})  # checked in generate (ltx_lora)
+        for key, words in (('references', 'reference'), ('audio', 'audio')):
             with self.subTest(key=key):
                 self.assertRefused(lambda: ltx_bridge.check_media({key: ['x']}), words)
 
@@ -260,11 +262,11 @@ class NoH3Weights(unittest.TestCase):
     and Wan mode's own reviewed helpers (wan_worker's memory sampler and first-frame fit, wan_prompt's sections)."""
     ALLOWED = {'adaptive', 'agent.schema', 'chain_plan', 'comfy_bridge', 'comfy_capabilities', 'comfy_continuation',
                'comfy_environment', 'comfy_metadata', 'comfy_progress', 'gpu_pool', 'locking', 'ltx_bridge',
-               'ltx_devices', 'ltx_generate', 'ltx_resident', 'ltx_worker',
+               'ltx_devices', 'ltx_generate', 'ltx_lora', 'ltx_resident', 'ltx_worker', 'lora_check',
                'ltx_geometry', 'ltx_prompt', 'monitoring', 'private_refs', 'processes', 'prompt_vlm.receipt',
                'sampling_progress', 'video_model', 'wan_capabilities', 'wan_generate', 'wan_prompt', 'wan_worker'}
     MODULES = ('ltx_bridge.py', 'ltx_generate.py', 'ltx_geometry.py', 'ltx_capabilities.py', 'ltx_prompt.py',
-               'ltx_worker.py', 'ltx_devices.py', 'ltx_resident.py', 'ltx_provision.py')
+               'ltx_worker.py', 'ltx_devices.py', 'ltx_resident.py', 'ltx_provision.py', 'ltx_lora.py')
 
     def test_imports(self):
         for name in self.MODULES:
@@ -537,3 +539,156 @@ class KeptEncoder(unittest.TestCase):
                              Path('C:/models/ltx23/LTX-2.3-Distilled-Diffusers-text-encoder-nf4'))
         with environment({'FREEVIDEO_LTX_ENCODER_CACHE': 'D:/cache/gemma'}):
             self.assertEqual(encoder_cache({'model': 'x'}), Path('D:/cache/gemma'))
+
+
+class Loras(unittest.TestCase):
+    """LTX-2.3 LoRAs: their own folder, a header check against the model's layers, hooks on the linear layers."""
+    LAYOUT = {'transformer_blocks.0.attn1.to_q': (4096, 4096), 'transformer_blocks.3.audio_attn1.to_k': (2048, 2048),
+              'proj_in': (4096, 128)}
+
+    def setUp(self):
+        import tempfile
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__('shutil').rmtree, self.folder, True)
+
+    def write(self, name, shapes):
+        """A safetensors file with these tensor shapes (header and zero bytes only)."""
+        import json, struct
+        header, offset = {}, 0
+        for key, shape in shapes.items():
+            size = 2
+            for n in shape:
+                size *= n
+            header[key] = dict(dtype='BF16', shape=list(shape), data_offsets=[offset, offset + size])
+            offset += size
+        text = json.dumps(header).encode()
+        path = self.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(struct.pack('<Q', len(text)) + text + bytes(offset))
+        return path
+
+    def test_key_names(self):
+        from freevideo_engine import ltx_lora
+        self.assertEqual(ltx_lora.layer_name('diffusion_model.transformer_blocks.0.attn1.to_q.lora_A.weight'),
+                         ('transformer_blocks.0.attn1.to_q', 'A'))
+        self.assertEqual(ltx_lora.layer_name('diffusion_model.transformer_blocks.1.attn1.q_norm.lora_up.weight'),
+                         ('transformer_blocks.1.attn1.norm_q', 'B'))
+        self.assertEqual(ltx_lora.layer_name('diffusion_model.patchify_proj.alpha'), ('proj_in', 'alpha'))
+        self.assertEqual(ltx_lora.layer_name('diffusion_model.adaln_single.linear.lora_B.weight'),
+                         ('time_embed.linear', 'B'))
+        self.assertEqual(ltx_lora.layer_name('transformer.proj_in.lora_B.weight'), ('proj_in', 'B'))
+        self.assertIsNone(ltx_lora.layer_name('lora_unet_blocks_0.lora_down.weight'))
+        self.assertTrue(ltx_lora.in_folder('ltx23/style.safetensors'))
+        self.assertTrue(ltx_lora.in_folder('LTX23\\style.safetensors'))
+        self.assertFalse(ltx_lora.in_folder('style.safetensors'))
+        self.assertFalse(ltx_lora.in_folder('other/ltx23/style.safetensors'))
+
+    def test_assess(self):
+        from freevideo_engine import ltx_lora
+        good = {'diffusion_model.transformer_blocks.0.attn1.to_q.lora_A.weight': (8, 4096),
+                'diffusion_model.transformer_blocks.0.attn1.to_q.lora_B.weight': (4096, 8),
+                'diffusion_model.transformer_blocks.3.audio_attn1.to_k.lora_down.weight': (4, 2048),
+                'diffusion_model.transformer_blocks.3.audio_attn1.to_k.lora_up.weight': (2048, 4),
+                'diffusion_model.transformer_blocks.3.audio_attn1.to_k.alpha': ()}
+        self.assertIsNone(ltx_lora.assess(good, self.LAYOUT))
+        h3 = {'diffusion_model.transformer_blocks.0.attn1.to_q.lora_A.weight': (8, 5376),
+              'diffusion_model.transformer_blocks.0.attn1.to_q.lora_B.weight': (7168, 8)}
+        self.assertEqual(ltx_lora.assess(h3, self.LAYOUT),
+                         dict(reason='shape', layer='transformer_blocks.0.attn1.to_q', count=1, expected=[4096, 4096],
+                              actual=[7168, 5376], block=0))
+        unknown = {'diffusion_model.transformer_blocks.99.attn1.to_q.lora_A.weight': (8, 4096),
+                   'diffusion_model.transformer_blocks.99.attn1.to_q.lora_B.weight': (4096, 8)}
+        self.assertEqual(ltx_lora.assess(unknown, self.LAYOUT)['reason'], 'shape')
+        self.assertEqual(ltx_lora.assess({'lora_unet_x.lora_down.weight': (4, 64)}, self.LAYOUT)['reason'], 'format')
+        half = {'diffusion_model.transformer_blocks.0.attn1.to_q.lora_A.weight': (8, 4096)}
+        self.assertEqual(ltx_lora.assess(half, self.LAYOUT)['reason'], 'format')
+        connector = dict(good, **{'text_embedding_projection.x.lora_A.weight': (4, 4)})
+        self.assertEqual(ltx_lora.assess(connector, self.LAYOUT)['reason'], 'format')
+
+    def test_check_file(self):
+        from freevideo_engine import ltx_lora
+        path = self.write('ltx23/style.safetensors', {
+            'diffusion_model.transformer_blocks.0.attn1.to_q.lora_A.weight': (2, 4096),
+            'diffusion_model.transformer_blocks.0.attn1.to_q.lora_B.weight': (4096, 2)})
+        with mock.patch.object(ltx_lora, 'layout', return_value=self.LAYOUT):
+            self.assertTrue(ltx_lora.check_file(path, 'model')['usable'])
+            self.assertEqual(ltx_lora.check_file(path, 'model', name='style.safetensors')['reason'], 'ltx-folder')
+            broken = self.folder / 'ltx23' / 'broken.safetensors'
+            broken.write_bytes(b'not a safetensors file')
+            self.assertEqual(ltx_lora.check_file(broken, 'model')['reason'], 'unreadable')
+
+    def test_request_rows(self):
+        from freevideo_engine import ltx_lora
+        inside = self.write('ltx23/style.safetensors', {
+            'diffusion_model.transformer_blocks.0.attn1.to_q.lora_A.weight': (2, 4096),
+            'diffusion_model.transformer_blocks.0.attn1.to_q.lora_B.weight': (4096, 2)})
+        outside = self.write('h3.safetensors', {
+            'diffusion_model.transformer_blocks.0.attn1.to_q.lora_A.weight': (2, 4096),
+            'diffusion_model.transformer_blocks.0.attn1.to_q.lora_B.weight': (4096, 2)})
+        with mock.patch.object(ltx_lora, 'layout', return_value=self.LAYOUT):
+            rows = ltx_lora.check_rows([dict(path=str(inside), strength=0.8), dict(path=str(outside), strength=0)],
+                                       'model', [self.folder])
+            self.assertEqual(rows, [dict(path=str(inside.resolve()), strength=0.8)])
+            with self.assertRaisesRegex(ValueError, 'ltx23'):
+                ltx_lora.check_rows([dict(path=str(outside), strength=1)], 'model', [self.folder])
+            with self.assertRaisesRegex(ValueError, 'at most'):
+                ltx_lora.check_rows([dict(path=str(inside), strength=1)] * 9, 'model', [self.folder])
+            with self.assertRaises(ValueError):
+                ltx_lora.check_rows([dict(path=str(inside), strength=True)], 'model', [self.folder])
+
+    def test_lora_check_branches_on_switch(self):
+        from freevideo_engine import lora_check, ltx_lora
+        path = self.write('h3.safetensors', {'x.lora_A.weight': (2, 4)})
+        with environment({video_model.ENV: 'ltx23'}), mock.patch.object(ltx_lora, 'lora_folders',
+                                                                        return_value=[str(self.folder)]):
+            self.assertEqual(lora_check.check_installed_file(path)['reason'], 'ltx-folder')
+            with self.assertRaisesRegex(ValueError, 'ltx23'):
+                lora_check.require_usable(path)
+        with environment({}), mock.patch.object(ltx_lora, 'check_installed_file') as ltx_check:
+            lora_check.check_installed_file(path)  # H3 mode: its own check, as before
+            ltx_check.assert_not_called()
+
+    def test_hooks(self):
+        try:
+            import torch
+            from safetensors.torch import save_file
+        except ImportError:
+            self.skipTest('torch and safetensors are not installed')
+        from freevideo_engine import ltx_lora
+        torch.manual_seed(0)
+        layer = torch.nn.Linear(16, 8).to(torch.bfloat16)
+        model = torch.nn.Module()
+        model.transformer_blocks = torch.nn.ModuleList([torch.nn.Module()])
+        model.transformer_blocks[0].attn1 = torch.nn.Module()
+        model.transformer_blocks[0].attn1.to_q = layer
+        a, b = torch.randn(4, 16) * .1, torch.randn(8, 4) * .1
+        path = self.folder / 'ltx23' / 'tiny.safetensors'
+        path.parent.mkdir(parents=True)
+        save_file({'diffusion_model.transformer_blocks.0.attn1.to_q.lora_down.weight': a.to(torch.bfloat16),
+                   'diffusion_model.transformer_blocks.0.attn1.to_q.lora_up.weight': b.to(torch.bfloat16),
+                   'diffusion_model.transformer_blocks.0.attn1.to_q.alpha': torch.tensor(2.)}, str(path))
+        x = torch.randn(3, 16, dtype=torch.bfloat16)
+        with torch.no_grad():
+            base = layer(x).float()
+        applied = ltx_lora.Applied()
+        rows = [dict(path=str(path), strength=.5)]
+        self.assertTrue(applied.apply(model, rows, torch))
+        self.assertFalse(applied.apply(model, rows, torch))  # the same LoRAs: nothing to do
+        with torch.no_grad():
+            got = layer(x).float()
+        want = base + .5 * (2 / 4) * (x.float() @ a.T @ b.T)
+        self.assertLess((got - want).abs().max().item(), .02)
+        self.assertGreater((got - base).abs().max().item(), .01)
+        applied.apply(model, [], torch)
+        with torch.no_grad():
+            self.assertTrue(torch.equal(layer(x).float(), base))
+        self.assertEqual(applied.layers(), 0)
+
+    def test_page_settings(self):
+        with environment({video_model.ENV: 'ltx23'}):
+            self.assertIs(ltx_capabilities.page_settings()['loras'], True)
+        script = (PACKAGE.parent / 'web' / 'video_engine.js').read_text(encoding='utf-8')
+        self.assertIn("export const LORAS = LTX && VIDEO_ENGINE.loras === true;", script)
+        studio = (PACKAGE.parent / 'web' / 'studio.js').read_text(encoding='utf-8')
+        self.assertEqual(studio.count('WAN && !LORAS'), 2)
+        self.assertIn("(chip.id === 'lora' && !LORAS)", studio)

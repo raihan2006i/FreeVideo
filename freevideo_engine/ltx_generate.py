@@ -62,13 +62,15 @@ def ltx_model(root=None, environ=None):
 
 
 def worker_request(prompt, shape, steps, seed, output, metrics, model, *, image=None, audio='generated',
-                   gpu_budget_bytes=None, second_gpu=None, last=None, middle=None):
+                   gpu_budget_bytes=None, second_gpu=None, last=None, middle=None, loras=None):
     from .ltx_prompt import flatten
     request = dict(model=str(model), prompt=flatten(prompt), width=shape['width'], height=shape['height'],
                    frames=shape['frames'], steps=int(steps), seed=int(seed), output=str(output), metrics=str(metrics),
                    audio=audio)
     if image:
         request['image'] = str(image)
+    if loras:
+        request['loras'] = [dict(path=str(row['path']), strength=float(row['strength'])) for row in loras]
     if last:
         request['last'] = str(last)  # the last frame's picture
     if middle:

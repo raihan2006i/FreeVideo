@@ -42,18 +42,39 @@ hidden; Qwen-Image 2.1 and Bandit Plus off unless `FREEVIDEO_ALLOW_NONCOMMERCIAL
 | Length | 1 to 10 s in one generation (8n+1 frames at 24 fps, at most 241); longer videos are made in parts of up to about 9 s, each continuing the last |
 | Size | Up to 0.86 MP: 1280 × 704 at 16:9, 704 × 1280 portrait; sides in multiples of 32 |
 | Quality | One recipe: the distilled model's 8 steps, no guidance pass (every level runs it) |
+| LoRAs | Yes: up to 8 at once, each with its own strength, from `models/loras/ltx23` (see below) |
 | 4K and fast upscale of a finished video | Yes (Real-ESRGAN, the same code as H3 mode; not timed in LTX mode) |
 
 A larger size or longer single generation than LTX makes is made at its largest size of the same shape and its
 longest length, and FreeVideo says so ("LTX-2.3 makes 1280 × 704 instead of …").
 
 These H3 features give a plain "… is not available with LTX-2.3" message instead: preview and upscaling a preview,
-the detailed 1.5× upscale, Fastest mode, reference pictures, clips and audio, character cards, LoRAs, depth
+the detailed 1.5× upscale, Fastest mode, reference pictures, clips and audio, character cards, depth
 references, and the film's first frame or a voice as a reference. The Create panel hides the controls for them.
 
 **Known limits.** Each part of a long or extended video makes its own sound, so a join can sometimes be heard. A
 part can be a few frames longer or shorter than planned, as LTX lengths come in steps of 8 frames. A middle frame
 guides the video more loosely than a first or last frame, which it matches almost exactly.
+
+## LoRAs
+
+LTX-2.3 LoRAs go in their own folder, **`ltx23` inside ComfyUI's `loras` folder** (for example
+`ComfyUI/models/loras/ltx23/style.safetensors`). In LTX mode the Create panel's LoRA tray lists only that folder, so a
+MiniMax H3 LoRA is never offered to or applied to LTX-2.3. Before a LoRA is used, FreeVideo reads its header (names and
+shapes only) and compares it with the installed model's own layers; a LoRA made for another model is refused, naming
+the layer that does not fit.
+
+Accepted files are LoRAs for the LTX-2.3 22B transformer in the usual forms: Lightricks' and ComfyUI's
+(`diffusion_model.….lora_A/lora_B`), kohya-style (`lora_down/lora_up` with `alpha`), or diffusers'
+(`transformer.…`). Parts for the text connector are not applied, so a LoRA that has them is refused. Lightricks'
+IC-LoRAs (relighting, control and the like) need a reference video, which LTX mode does not take yet.
+
+A LoRA is applied beside the fp8 weights, not merged into them: each adapted layer adds strength × B(A(x)), in bf16.
+The kept worker keeps the LoRAs of the last video read, and switching LoRAs between videos does not reload the model.
+Most LTX-2.3 LoRAs were trained on the full LTX-2.3 model rather than Distilled; how well each one works with the
+Distilled model varies, so start at strength 1 and adjust.
+
+LoRAs from other people come with their own licences, usually the LTX-2 Community License as well; check each one.
 
 ## Speed and memory
 
@@ -149,6 +170,7 @@ New files hold the LTX engine; existing files only branch on the switch.
 - `ltx_capabilities.py`: the sizes, lengths and time estimates the page shows, and the licence notice.
 - `ltx_devices.py`: which second card to use. `ltx_prompt.py`: FreeVideo's sectioned prompt as one description.
 - `ltx_provision.py`: download, the 4-bit text encoder copy, `machine.json`.
+- `ltx_lora.py`: which LoRAs fit (folder and header check) and applying them as hooks in the worker.
 
 Tests (no GPU or model needed), from the repository root with FreeVideo's Python:
 
@@ -183,7 +205,9 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/comfy_residency.py`, `resident_process.py` | unloading also gives back the kept LTX worker |
 | `freevideo_engine/video_warm.py` | the Create panel's warm-up loads the LTX models; a picture cancels it |
 | `freevideo_engine/gpu_pool.py` | one LTX video uses every card, so no one-video-per-card queue |
-| `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice |
+| `freevideo_engine/lora_check.py` | in LTX mode the LoRA check is `ltx_lora`'s (folder and the LTX model's layers) |
+| `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice, the LoRA tray |
+| `web/lora_check.js` | the words for a LoRA outside the `ltx23` folder |
 
 After a rebase, also check whether upstream added a new feature to the Create panel or the agent API that LTX cannot
 do: it then needs a refusal in `ltx_bridge.check_request` or `check_media`, and hiding in the page.

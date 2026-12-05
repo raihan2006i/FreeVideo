@@ -180,8 +180,6 @@ def agent_problems(spec, prefix=''):
         problems.append(diagnostic(prefix + '/preview', 'false (LTX-2.3 mode has no preview)', True))
     if spec.get('refine_from'):
         problems.append(diagnostic(prefix + '/refine_from', 'absent (LTX-2.3 mode has no preview to upscale)', None))
-    if spec.get('loras'):
-        problems.append(diagnostic(prefix + '/loras', 'empty (LTX-2.3 mode takes no LoRAs)', None))
     for key, value in (spec.get('media') or {}).items():
         if value and key not in KEYFRAME_KEYS:
             problems.append(diagnostic(prefix + '/media/' + key,
@@ -236,10 +234,10 @@ def check_media(media):
     """LTX-2.3 mode takes pictures as keyframes: a first frame, a last frame, and middle frames between them (each
     {'path', 'frame'}). Anything else is refused by name. Returns {'first', 'last', 'middle'} as present."""
     media = media or {}
-    names = dict(references='Using reference pictures, clips, audio or character cards', loras='Using LoRAs',
+    names = dict(references='Using reference pictures, clips, audio or character cards',
                  audio='Using reference or original audio', depth='Using depth references')
     for key, value in media.items():
-        if key in KEYFRAME_KEYS + ('version', 'schema_version') or not value:
+        if key in KEYFRAME_KEYS + ('loras', 'version', 'schema_version') or not value:
             continue
         _refuse(names.get(key, 'The input "%s"' % key))
     chosen = {}
@@ -256,6 +254,8 @@ def check_media(media):
                                                     and type(row.get('frame')) is int for row in middle):
             raise ValueError('A middle frame must be a picture at a frame number.')
         chosen['middle'] = [dict(path=row['path'], frame=row['frame']) for row in middle]
+    if media.get('loras'):
+        chosen['loras'] = media['loras']  # checked against the model and the LTX folder in generate (ltx_lora)
     return chosen
 
 
@@ -363,13 +363,16 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
             if extra.get('conditioning'):
                 _refuse('Saved H3 conditioning')
             keys = check_media(extra.get('media'))
+            if keys.get('loras'):
+                from .ltx_lora import check_rows, lora_folders
+                keys['loras'] = check_rows(keys['loras'], model, lora_folders())
             if extra.get('media'):
                 save(run / 'media.json', extra['media'])
                 from .private_refs import hold
                 hold('video:' + run.name, extra['media'])
         request = worker_request(prompt, shape, steps, seed, output, run / 'video.engine.json', model,
                                  image=keys.get('first'), last=keys.get('last'), middle=keys.get('middle'),
-                                 second_gpu=second.name if second else None)
+                                 second_gpu=second.name if second else None, loras=keys.get('loras'))
         if not request['prompt'] and allow_empty_prompt is not True:
             raise ValueError('The prompt is empty for LTX-2.3.')
         save(staged, request)
@@ -387,6 +390,8 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
             state['continued_from'] = str(continue_from)
         if keys:
             state['task'] = task_name(keys)
+        if keys.get('loras'):
+            state['loras'] = [dict(name=Path(row['path']).name, strength=row['strength']) for row in keys['loras']]
         save(run / 'comfy-request.json', state)
         note = adjustment_note(shape)
         if note:

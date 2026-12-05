@@ -58,7 +58,7 @@ import { requestText, shownRewrite } from './prompt_sections.js';
 import { createRequestAssets, enabledLoras, referenceFiles } from './request_assets.js';
 import { promptDraftTrouble, rememberPromptDraft, restorePromptDraft, savePromptDraft, trackPromptDraft, watchPromptDraftTrouble } from './prompt_draft.js';
 import { canvasDimensions, imageSizeSelection } from './studio_size.js';
-import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE } from './video_engine.js';
+import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE, LORAS, ltxLora } from './video_engine.js';
 import { createCapabilityView, capabilityContext, setupNote } from './capability_view.js';
 import { createOtherUsageNotice } from './other_usage.js';
 import { openEditorView } from './editor_loader.js';
@@ -610,10 +610,10 @@ export function loraPanel(node, panel, {promptNode = null} = {}) {
     }
     const add = button(t('Add LoRA', '添加 LoRA'), async () => {
         await refresh(); // The folder may have changed since the list was last read.
-        try { const rows = read(); if (rows.length >= 32) throw new Error(t('Use at most 32 LoRAs', '最多使用 32 个 LoRA')); if (!names.length) throw new Error(t('Put LoRA files (.safetensors) in the models/loras folder, then choose "Add LoRA".', '把 LoRA 文件（.safetensors）放进 models/loras 文件夹，再点“添加 LoRA”。')); const next = recentLoras().find(n => names.includes(n) && !rows.some(row => row.name === n)) ?? names[0]; rememberLora(next); rows.push({name: next, strength: 1, enabled: true}); write(rows); } catch (error) { note.textContent = error.message; }
+        try { const rows = read(); if (rows.length >= 32) throw new Error(t('Use at most 32 LoRAs', '最多使用 32 个 LoRA')); if (!names.length) throw new Error(LORAS ? t('Put LTX-2.3 LoRA files (.safetensors) in the models/loras/ltx23 folder, then choose "Add LoRA".', '把 LTX-2.3 的 LoRA 文件（.safetensors）放进 models/loras/ltx23 文件夹，再点“添加 LoRA”。') : t('Put LoRA files (.safetensors) in the models/loras folder, then choose "Add LoRA".', '把 LoRA 文件（.safetensors）放进 models/loras 文件夹，再点“添加 LoRA”。')); const next = recentLoras().find(n => names.includes(n) && !rows.some(row => row.name === n)) ?? names[0]; rememberLora(next); rows.push({name: next, strength: 1, enabled: true}); write(rows); } catch (error) { note.textContent = error.message; }
     });
     async function refresh() {
-        try { const response = await api.fetchApi('/models/loras', {cache: 'no-store'}); if (!response.ok) throw new Error(response.statusText); const listed = await response.json(); verdicts.clear(); skipped = (Array.isArray(listed) ? listed : []).filter(n => typeof n === 'string' && /\.(ckpt|pt|pth|bin|sft)$/i.test(n)).length; names = (Array.isArray(listed) ? listed : []).filter(n => typeof n === 'string' && n.toLowerCase().endsWith('.safetensors')); render(); }
+        try { const response = await api.fetchApi('/models/loras', {cache: 'no-store'}); if (!response.ok) throw new Error(response.statusText); const listed = await response.json(); verdicts.clear(); skipped = (Array.isArray(listed) ? listed : []).filter(n => typeof n === 'string' && /\.(ckpt|pt|pth|bin|sft)$/i.test(n)).length; names = (Array.isArray(listed) ? listed : []).filter(n => typeof n === 'string' && n.toLowerCase().endsWith('.safetensors') && (!LORAS || ltxLora(n))); render(); }
         catch (error) { if (!disposed) note.textContent = shownMessage(error); }
     }
     // Only deselects: the files stay in the folder and the recent names are kept.
@@ -3936,7 +3936,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
         // Wan 2.2 mode takes no LoRA and no @-picked references or characters (only a first frame, in Media).
         trays: [{id: 'media', title: t('Media', '素材'), element: mediaDetails},
             {id: 'lora', title: 'LoRA', element: loraDetails},
-            {id: 'advanced', title: t('Advanced', '高级选项'), element: advancedDetails}].filter(tray => !(WAN && tray.id === 'lora')),
+            {id: 'advanced', title: t('Advanced', '高级选项'), element: advancedDetails}].filter(tray => !(WAN && !LORAS && tray.id === 'lora')),
         chips: [
             {id: 'media', tray: 'media', icon: 'media', read: () => {
                 const n = mediaCount();
@@ -3953,7 +3953,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
                 return {label: 'LoRA', badge: n || null, tip: ['LoRA', t('Add a style or character model', '叠加风格或人物模型')]};
             }},
             {id: 'advanced', tray: 'advanced', icon: 'sliders', read: () => ({label: '', tip: [t('Advanced', '高级选项'), t('Run mode, seed, steps and parts', '生成方式、种子、步数和分段')]})},
-        ].filter(chip => !(WAN && (chip.id === 'lora' || chip.element === mention))),
+        ].filter(chip => !(WAN && ((chip.id === 'lora' && !LORAS) || chip.element === mention))),
         status: [requestAssets.element, addVideoNote, lengthWhy, otherUsage.element], onTray: open => {
             placeTray(); fitPreview();
             // An open tray: the play bar and the bar under the picture step back (CSS); they show again when it closes.
@@ -4136,6 +4136,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
             if (Array.isArray(settings.loras) && loraNode && widget(loraNode, 'adapters')) {
                 let names = [];
                 try { const reply = await api.fetchApi('/models/loras', {cache: 'no-store'}); names = reply.ok ? await reply.json() : []; } catch {}
+                if (LORAS) names = names.filter(ltxLora);
                 const rows = settings.loras.filter(row => names.includes(row.name)), missing = settings.loras.filter(row => !names.includes(row.name)).map(row => row.name);
                 if (set(loraNode, 'adapters', JSON.stringify(rows))) window.dispatchEvent(new CustomEvent('freevideo-loras', {detail: loraNode.id}));
                 if (missing.length) problems.push(t('LoRA not found: {names}', '找不到 LoRA：{names}', { names: missing.join(t(', ', '、')) }));
@@ -4190,7 +4191,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
         {id: 'studio.tray.size', title: ['Frame & size', '画幅与尺寸'], group: ['Settings', '设置'], run: () => framePicker.element.click()},
         {id: 'studio.tray.duration', title: ['Duration', '时长'], group: ['Settings', '设置'], run: () => stepValue.click()},
         {id: 'studio.tray.quality', title: ['Quality', '质量'], group: ['Settings', '设置'], run: () => qualityChip.show()},
-        ...[['media', ['Media', '素材']], ['lora', ['LoRA', 'LoRA']], ['advanced', ['Advanced', '高级选项']]].filter(([id]) => !(WAN && id === 'lora'))
+        ...[['media', ['Media', '素材']], ['lora', ['LoRA', 'LoRA']], ['advanced', ['Advanced', '高级选项']]].filter(([id]) => !(WAN && !LORAS && id === 'lora'))
             .map(([id, title]) => ({id: `studio.tray.${id}`, title, group: ['Settings', '设置'], run: () => consoleUI.toggle(id, true)})),
         {id: 'studio.history', title: ['Prompt history', '提示词历史'], key: 'Mod+ArrowUp', run: () => promptLibrary.show('history')},
         {id: 'studio.templates', title: ['Prompt templates', '提示词模板'], run: () => promptLibrary.show('templates')},

@@ -12,6 +12,7 @@ export function describeVerdict(verdict, t) {
     let reason;
     if (verdict.reason === 'unreadable') reason = t('the file could not be read. It may be incomplete; download it again.', '文件无法读取，可能未下载完整，请重新下载');
     else if (verdict.reason === 'int8-unmergeable') reason = t('This LoRA cannot be used', '此 LoRA 无法使用');
+    else if (verdict.reason === 'ltx-folder') reason = t('LTX-2.3 uses LoRAs from the models/loras/ltx23 folder only', 'LTX-2.3 只使用 models/loras/ltx23 文件夹里的 LoRA');
     else if (verdict.reason === 'format') reason = t('not a LoRA file FreeVideo can read', '不是 FreeVideo 能读取的 LoRA 文件');
     else if (verdict.reason === 'shape') reason = t('does not match the current model', '和当前模型的结构不匹配');
     else if (verdict.reason === 'acceleration') reason = t('an acceleration LoRA made for the original model. The FreeVideo model is already accelerated and does not need one',

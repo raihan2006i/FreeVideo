@@ -81,6 +81,10 @@ def validate(request):
     for flag in ('continuation', 'two_pass', 'lora', 'original_audio', 'voice_reference', 'reference_video'):
         if request.get(flag):
             raise LtxUnsupported('LTX-2.3 mode does not support %s.' % flag.replace('_', ' '))
+    loras = request.get('loras') or []
+    if not isinstance(loras, list) or not all(isinstance(row, dict) and isinstance(row.get('path'), str)
+                                              and isinstance(row.get('strength'), (int, float)) for row in loras):
+        raise LtxUnsupported('LoRAs must be a list of {path, strength}.')
 
 
 ENCODER_ENV = 'FREEVIDEO_LTX_TEXT_ENCODER'  # auto (default), 4bit or full
@@ -532,6 +536,25 @@ def load(request, torch, device, metrics, ram=None, second=None):
 
 # --serve keeps the loaded video model here between videos (ltx_resident); one-shot runs never fill it.
 KEPT = {}
+# The LoRAs hooked into the loaded transformer (ltx_lora.Applied), and the adapters already read from disk.
+LORAS = None
+
+
+def apply_loras(request, pipe, hit, torch, metrics):
+    """Make the transformer's LoRAs the request's: none, or each at its strength. A fresh load starts without any."""
+    global LORAS
+    from .ltx_lora import Applied
+    if LORAS is None:
+        LORAS = Applied()
+    if not hit:
+        LORAS.clear()
+    rows = request.get('loras') or []
+    started = time.perf_counter()
+    changed = LORAS.apply(pipe.transformer, rows, torch)
+    if rows:
+        metrics['loras'] = dict(files=[dict(name=Path(row['path']).name, strength=float(row['strength']))
+                                       for row in rows], layers=LORAS.layers(), changed=changed,
+                                seconds=round(time.perf_counter() - started, 2))
 
 
 def pipeline(request, torch, device, metrics, ram, second, keep, count=True):
@@ -568,6 +591,9 @@ def pipeline(request, torch, device, metrics, ram, second, keep, count=True):
 
 
 def drop_kept(torch, keep_encoder=False):
+    if LORAS is not None:
+        LORAS.clear()
+        LORAS.cache.clear()
     encoder = KEPT.get('encoder') if keep_encoder else None
     if KEPT:
         KEPT.clear()
@@ -673,6 +699,7 @@ def generate(request, keep=False):
             second = torch.device('cuda', 1)
             torch.cuda.reset_peak_memory_stats(second)
         pipe, hit = pipeline(request, torch, device, metrics, ram, second, keep)
+        apply_loras(request, pipe, hit, torch, metrics)
         if kept_encoder:
             # The kept 4-bit encoder loads after the video model: reading the video model is the memory peak, and
             # loading the encoder leaves about 7 GB committed beyond its weights (measured), so not both at once.
