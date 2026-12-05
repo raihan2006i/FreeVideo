@@ -1,4 +1,5 @@
-import { KEYFRAMES, WAN } from './video_engine.js';
+import { KEYFRAMES, WAN, CARDS } from './video_engine.js';
+import { firstFrameButton, withCardWords } from './ltx_cards.js';
 import { setTip } from './tip_words.js';
 import { cutTip } from './cut_tip.js';
 import './has_mirror.js';
@@ -269,7 +270,8 @@ function mediaPanel(node, mount = null) {
     const props = createCastLibrary({api, text, viewURL, uploadOne, kind: 'prop'});
     const libraries = el('div', undefined, 'fv-cast-libraries'); libraries.append(cast.element, places.element, props.element, cast.notice);
     // Wan 2.2 mode: no character, scene or prop cards and no reference audio.
-    if (WAN) { libraries.hidden = true; addAudio.hidden = true; }
+    // LTX-2.3 mode keeps the cards (CARDS; their words go into the prompt).
+    if (WAN) { libraries.hidden = !CARDS; addAudio.hidden = true; }
     panel.prepend(libraries);
     const read = () => {
         const rows = JSON.parse(serialized.value || "[]");
@@ -280,6 +282,13 @@ function mediaPanel(node, mount = null) {
     const update = rows => { serialized.value = JSON.stringify(rows); node.graph?.change(); pinSoon(); window.dispatchEvent(new CustomEvent('freevideo-media', {detail: node.id})); };
     const changed = event => { if (String(event.detail) === String(node.id)) render(); };
     window.addEventListener('freevideo-media', changed);
+    // LTX-2.3 mode: a card edited after its @ mention gives the prompt its new description (ltx_cards.js withCardWords).
+    const cardLibrary = row => row.cast.setting ? places : row.cast.prop ? props : cast;
+    const cardsEdited = async () => {
+        const rows = await withCardWords(read(), cardLibrary).catch(() => null);
+        if (rows) update(rows);
+    };
+    if (CARDS) window.addEventListener('freevideo-cast-changed', cardsEdited);
     // The video this panel feeds: its canvas is the natural shape for a keyframe crop.
     const graphLink = id => node.graph?.links?.get?.(id) ?? node.graph?.links?.[id];
     const videoSize = () => {
@@ -517,7 +526,10 @@ function mediaPanel(node, mount = null) {
             };
             top.append(enabled, label);
             if (row.source) top.append(el('span', text('Edited', '已编辑'), 'fv-edited'));
-            if (kind === "audio") top.append(useSwitch(row)); else top.append(select);
+            // LTX-2.3 mode: a card's picture is no reference there; its row offers it as the first frame (ltx_cards.js).
+            if (CARDS && row.cast && kind === 'image' && row.role === 'reference') top.append(firstFrameButton({row, rows, update, text, message,
+                library: cardLibrary}));
+            else if (kind === "audio") top.append(useSwitch(row)); else top.append(select);
             card.append(top);
             if (row.role === 'middle' && kind === 'image') card.append(...timeRow(row, index, rows));
             if (kind === "audio") {
@@ -666,7 +678,7 @@ function mediaPanel(node, mount = null) {
     panel.ondragover = event => { event.preventDefault(); event.stopPropagation(); };
     panel.ondrop = event => { event.preventDefault(); event.stopPropagation(); upload(event.dataTransfer.files); };
     panel.onpaste = event => { if (event.clipboardData?.files.length) { event.preventDefault(); event.stopPropagation(); upload(event.clipboardData.files); } };
-    const dispose = () => { window.removeEventListener('freevideo-media', changed); window.removeEventListener('freevideo-audio-blocked', clearUseNote); cast.destroy(); places.destroy(); props.destroy(); };
+    const dispose = () => { window.removeEventListener('freevideo-media', changed); window.removeEventListener('freevideo-cast-changed', cardsEdited); window.removeEventListener('freevideo-audio-blocked', clearUseNote); cast.destroy(); places.destroy(); props.destroy(); };
     if (mount) { mount.append(panel); render(); return dispose; }
     node.freevideoCreateMediaEditor = target => mediaPanel(node, target);
     // The same list, uploads and saved pictures for other surfaces (the media tray); nothing here is a second copy.

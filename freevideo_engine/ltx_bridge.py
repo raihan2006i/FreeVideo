@@ -232,15 +232,23 @@ KEYFRAME_KEYS = ('first', 'last', 'middle')
 
 def check_media(media):
     """LTX-2.3 mode takes pictures as keyframes: a first frame, a last frame, and middle frames between them (each
-    {'path', 'frame'}). Anything else is refused by name. Returns {'first', 'last', 'middle'} as present."""
+    {'path', 'frame'}). References are taken only when every one comes from a character, scene or prop card: the card's
+    words are in the prompt (ltx_cast) and its pictures and voice are not used. Anything else is refused by name.
+    Returns {'first', 'last', 'middle', 'loras', 'cards'} as present."""
     media = media or {}
-    names = dict(references='Using reference pictures, clips, audio or character cards',
+    names = dict(references='Using reference pictures, clips or audio (character, scene and prop cards work)',
                  audio='Using reference or original audio', depth='Using depth references')
+    from .ltx_cast import references
+    cards = references(media.get('references')) if media.get('references') else None
     for key, value in media.items():
         if key in KEYFRAME_KEYS + ('loras', 'version', 'schema_version') or not value:
             continue
+        if key == 'references' and cards is not None:
+            continue  # a card's words are in the prompt (ltx_cast); its pictures and voice are not used
         _refuse(names.get(key, 'The input "%s"' % key))
     chosen = {}
+    if cards is not None:
+        chosen['cards'] = cards
     for key in ('first', 'last'):
         if media.get(key) is not None:
             if not isinstance(media[key], str):
@@ -390,6 +398,10 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
             state['continued_from'] = str(continue_from)
         if keys:
             state['task'] = task_name(keys)
+        if keys.get('cards'):
+            from .ltx_cast import NOTE
+            state['cards'] = dict(keys['cards'], note=NOTE)
+            logging.info('[FreeVideo] %s', NOTE)
         if keys.get('loras'):
             state['loras'] = [dict(name=Path(row['path']).name, strength=row['strength']) for row in keys['loras']]
         save(run / 'comfy-request.json', state)

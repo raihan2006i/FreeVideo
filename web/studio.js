@@ -58,7 +58,7 @@ import { requestText, shownRewrite } from './prompt_sections.js';
 import { createRequestAssets, enabledLoras, referenceFiles } from './request_assets.js';
 import { promptDraftTrouble, rememberPromptDraft, restorePromptDraft, savePromptDraft, trackPromptDraft, watchPromptDraftTrouble } from './prompt_draft.js';
 import { canvasDimensions, imageSizeSelection } from './studio_size.js';
-import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE, LORAS, ltxLora } from './video_engine.js';
+import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE, LORAS, ltxLora, CARDS } from './video_engine.js';
 import { createCapabilityView, capabilityContext, setupNote } from './capability_view.js';
 import { createOtherUsageNotice } from './other_usage.js';
 import { openEditorView } from './editor_loader.js';
@@ -967,7 +967,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
             .finally(() => castPending.delete(person.id));
         return true;
     }
-    const references = attachReferencePicker(prompt, {items: () => referenceItems(node), t, view, host: dialog,
+    const references = attachReferencePicker(prompt, {items: () => WAN ? [] : referenceItems(node), t, view, host: dialog,
         characters: castChoices, onCharacter: mentionCharacter,
         addMedia: () => { firstStart?.dismiss(); mediaDetails.open = true; triggerFeatureTour('media'); mediaDetails.scrollIntoView({block: 'nearest', behavior: 'smooth'}); mediaMount.querySelector('button')?.focus(); }});
     const mention = button('@', () => references.open(), 'fv-reference-trigger');
@@ -1000,7 +1000,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
     };
     showDraftTrouble(promptDraftTrouble()); cleanup.push(watchPromptDraftTrouble(showDraftTrouble));
     const promptTools = el('div', null, 'fv-prompt-tools'); promptTools.append(draftNote, mention); promptEditor.append(promptTools);
-    if (WAN) mention.hidden = true;  // Wan 2.2 mode takes no @-picked references or characters
+    if (WAN && !CARDS) mention.hidden = true;  // Wan 2.2 mode takes no @-picked references or characters; LTX-2.3 mode cards only
     cleanup.push(() => references.dispose());
     const terms = attachTermSuggest(prompt, {t, host: dialog, suppressed: () => !!mentionAt(prompt.value, prompt.selectionStart, prompt.selectionEnd, handleNames(castChoices()))});
     cleanup.push(() => terms.dispose());
@@ -3953,7 +3953,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
                 return {label: 'LoRA', badge: n || null, tip: ['LoRA', t('Add a style or character model', '叠加风格或人物模型')]};
             }},
             {id: 'advanced', tray: 'advanced', icon: 'sliders', read: () => ({label: '', tip: [t('Advanced', '高级选项'), t('Run mode, seed, steps and parts', '生成方式、种子、步数和分段')]})},
-        ].filter(chip => !(WAN && ((chip.id === 'lora' && !LORAS) || chip.element === mention))),
+        ].filter(chip => !(WAN && ((chip.id === 'lora' && !LORAS) || (chip.element === mention && !CARDS)))),
         status: [requestAssets.element, addVideoNote, lengthWhy, otherUsage.element], onTray: open => {
             placeTray(); fitPreview();
             // An open tray: the play bar and the bar under the picture step back (CSS); they show again when it closes.
@@ -3963,7 +3963,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
     if (body.dataset.cols === '3') controls.prepend(body.foldLeft), controls.append(body.settingsRail);
     if (body.dataset.cols === '3') {
         const part = id => consoleUI.chip(id);
-        columns = layoutColumns({t, controls, consoleUI, fold: body.foldLeft, rail: body.settingsRail, parts: {media: part('media'), mention: WAN ? null : mention, enhance: enhancer.chip,
+        columns = layoutColumns({t, controls, consoleUI, fold: body.foldLeft, rail: body.settingsRail, parts: {media: part('media'), mention: WAN && !CARDS ? null : mention, enhance: enhancer.chip,
             enhanceStatus: enhancer.element.querySelector('.fv-enhance-status'), size: framePicker.element,
             duration: stepper.element, quality: effort.element, pass: passMode, runbar,
             // The level's line and the Fast level's download row stand under the levels, as in the Quality window (the column has no such window).

@@ -219,6 +219,100 @@ class Refusals(unittest.TestCase):
                          ['/media/references'])
 
 
+class Cards(unittest.TestCase):
+    """Character, scene and prop cards: their words go into the prompt, their pictures and voices are not used."""
+
+    def definitions(self):
+        from freevideo_engine.agent.drama import subject_definitions
+        return subject_definitions([dict(name='Maya', description='a woman with short red hair.', pictures=(1, 2), audio=1),
+                                    dict(name='Leo', description='', pictures=(3, 3))])
+
+    def test_page_prompt(self):
+        from freevideo_engine.ltx_prompt import flatten
+        text = (self.definitions() + ' setting: Harbour cafe: tables by the water. <Picture 4> shows the place.'
+                ' prop: Red umbrella. <Picture 5> shows the object.\n\n<Subject 1> waves at <Subject 2> in the Harbour cafe.')
+        self.assertEqual(flatten(text), 'Maya: a woman with short red hair. Harbour cafe: tables by the water. Red umbrella. '
+                                        'Maya waves at Leo in the Harbour cafe.')
+
+    def test_sectioned_prompt(self):
+        from freevideo_engine.ltx_prompt import flatten
+        text = (self.definitions() + '\ndetailed_description: [Shot 1] At 0:00, <Subject 1> laughs.\n'
+                'overall_soundscape: gulls and waves.')
+        self.assertEqual(flatten(text), 'Maya: a woman with short red hair. Maya laughs. Sound: Gulls and waves.')
+
+    def test_plain_prompts_unchanged(self):
+        from freevideo_engine import ltx_cast
+        from freevideo_engine.ltx_prompt import flatten
+        for text in ('A tram crosses a bridge: at night.', 'The setting: a quiet street.', ''):
+            self.assertEqual(ltx_cast.plain(text), ('', text))
+        self.assertEqual(flatten('A tram crosses a bridge.'), 'A tram crosses a bridge.')
+
+    def test_media(self):
+        cards = [dict(kind='image', path='a.png', cast='c1'), dict(kind='image', path='b.png', cast='c1'),
+                 dict(kind='audio', path='v.wav', cast='c1'), dict(kind='image', path='s.png', cast='c2', scene=True)]
+        self.assertEqual(ltx_bridge.check_media({'references': cards, 'first': 'f.png'}),
+                         {'first': 'f.png', 'cards': {'pictures': 3, 'voices': 1}})
+        # One reference that is not from a card refuses the request, by name.
+        Refusals.assertRefused(self, lambda: ltx_bridge.check_media({'references': cards + [dict(kind='image', path='x.png')]}),
+                           'reference')
+
+    def test_export_keeps_card_marks(self):
+        import tempfile
+        from freevideo_engine.comfy_media import export
+        assets = {'references': [dict(kind='image', path='a.png', cast='c1', scene=True)]}
+        with tempfile.TemporaryDirectory() as run:
+            with environment({video_model.ENV: 'ltx23'}):
+                self.assertEqual(export(run, {'frames': 73}, assets=assets)['media']['references'],
+                                 [dict(kind='image', path='a.png', cast='c1', scene=True)])
+            with environment({}):  # H3 mode: the engine's request carries no marks, as before
+                self.assertEqual(export(run, {'frames': 73}, assets=assets)['media']['references'],
+                                 [dict(kind='image', path='a.png')])
+
+    def test_page_settings(self):
+        with environment({video_model.ENV: 'ltx23'}):
+            self.assertIs(ltx_capabilities.page_settings()['cards'], True)
+        with environment({}):
+            self.assertNotIn('cards', ltx_capabilities.page_settings())
+
+    def test_first_frame_button(self):
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        script = (PACKAGE.parent / 'web' / 'ltx_cards.js').read_text(encoding='utf-8')
+        code = script.split('// The button a card')[0].replace('export ', '') + '\nconsole.log(JSON.stringify(%s))' % (
+            '[firstFramePicture({images: [{label: "sheet", media: {file: "s.png"}}, {label: "face", media: {file: "f.png"}},'
+            ' {label: "front", media: {file: "w.png"}}]}), firstFramePicture({images: [{label: "face", media: {file: "f.png"}}]}),'
+            ' firstFramePicture({images: [{label: "sheet", media: {file: "s.png"}}]}), firstFramePicture(null),'
+            ' withFirstFrame([{file: "a.png", role: "first"}, {file: "c.png", role: "reference", cast: {id: "c1"}}], "w.png")]')
+        result = json.loads(subprocess.run([node, '-e', code], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(result, ['w.png', 'f.png', None, None,
+                                  [{'file': 'c.png', 'role': 'reference', 'cast': {'id': 'c1'}},
+                                   {'file': 'w.png', 'role': 'first', 'enabled': True}]])
+
+    def test_edited_card_words(self):
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        script = (PACKAGE.parent / 'web' / 'ltx_cards.js').read_text(encoding='utf-8')
+        code = script.split('// The media list with each card')[1].split('\n', 1)[1].replace('export ', '') + (
+            '\nconst cards = {c1: {name: "Sam", description: "a man in a blazer"}, c2: {name: "Bo", description: ""}};'
+            '\nconst library = () => ({get: async id => { if (!cards[id]) throw new Error("gone"); return cards[id]; }});'
+            '\nconst rows = [{file: "a.png", role: "reference", cast: {id: "c1", name: "Sam", description: ""}},'
+            ' {file: "b.png", role: "reference", cast: {id: "c3", name: "Al"}}, {file: "f.png", role: "first"}];'
+            '\nPromise.all([withCardWords(rows, library), withCardWords([{file: "b", role: "reference",'
+            ' cast: {id: "c2", name: "Bo"}}], library)]).then(r => console.log(JSON.stringify(r)));')
+        result = json.loads(subprocess.run([node, '-e', code], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(result, [[{'file': 'a.png', 'role': 'reference', 'cast': {'id': 'c1', 'name': 'Sam', 'description': 'a man in a blazer'}},
+                                   {'file': 'b.png', 'role': 'reference', 'cast': {'id': 'c3', 'name': 'Al'}},
+                                   {'file': 'f.png', 'role': 'first'}], None])
+
+
 class Prompt(unittest.TestCase):
     def test_sound_sections_are_kept(self):
         from freevideo_engine.ltx_prompt import flatten
@@ -262,11 +356,11 @@ class NoH3Weights(unittest.TestCase):
     and Wan mode's own reviewed helpers (wan_worker's memory sampler and first-frame fit, wan_prompt's sections)."""
     ALLOWED = {'adaptive', 'agent.schema', 'chain_plan', 'comfy_bridge', 'comfy_capabilities', 'comfy_continuation',
                'comfy_environment', 'comfy_metadata', 'comfy_progress', 'gpu_pool', 'locking', 'ltx_bridge',
-               'ltx_devices', 'ltx_generate', 'ltx_lora', 'ltx_resident', 'ltx_worker', 'lora_check', 'lora_triggers',
+               'ltx_cast', 'ltx_devices', 'ltx_generate', 'ltx_lora', 'ltx_resident', 'ltx_worker', 'lora_check', 'lora_triggers',
                'ltx_geometry', 'ltx_prompt', 'monitoring', 'private_refs', 'processes', 'prompt_vlm.receipt',
                'sampling_progress', 'video_model', 'wan_capabilities', 'wan_generate', 'wan_prompt', 'wan_worker'}
     MODULES = ('ltx_bridge.py', 'ltx_generate.py', 'ltx_geometry.py', 'ltx_capabilities.py', 'ltx_prompt.py',
-               'ltx_worker.py', 'ltx_devices.py', 'ltx_resident.py', 'ltx_provision.py', 'ltx_lora.py')
+               'ltx_worker.py', 'ltx_devices.py', 'ltx_resident.py', 'ltx_provision.py', 'ltx_lora.py', 'ltx_cast.py')
 
     def test_imports(self):
         for name in self.MODULES:

@@ -182,7 +182,9 @@ def export(run, canvas, *, first=None, last=None, references=None, loras=None, c
         torch.save(value, path)
         media['conditioning_info'] = info
         result['conditioning'] = str(path)
-    if not continuing and media.get('references'):
+    from .video_model import ltx_mode
+    # LTX-2.3 mode reads the marks: it takes references only from character, scene and prop cards (ltx_cast).
+    if not continuing and media.get('references') and not ltx_mode():
         media['references'] = [_plain(row) for row in media['references']]
     if len(media) > 1:
         from .original_audio import original

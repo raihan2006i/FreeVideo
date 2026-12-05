@@ -10,8 +10,14 @@ SOUND_SECTIONS = (('overall_soundscape', 'Sound'), ('non_diegetic_music', 'Music
 
 
 def flatten(text):
-    """The plain LTX prompt for a FreeVideo prompt."""
-    text = (text or '').strip()
+    """The plain LTX prompt for a FreeVideo prompt. Card definitions in front (ltx_cast) become plain sentences."""
+    from .ltx_cast import plain
+    introduction, text = plain((text or '').strip())
+    flat = _flatten(text.strip())
+    return tidy(introduction + ' ' + flat) if introduction else flat
+
+
+def _flatten(text):
     parts = sections(text)
     if not parts:
         return tidy(text)

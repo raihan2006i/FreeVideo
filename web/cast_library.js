@@ -5,6 +5,7 @@ import { skin } from './glass/library.js';
 import {userMessage} from './user_message.js';
 import { holdShortWordsIn } from './i18n.js';
 import { holdFileName } from './media_upload.js';
+import { CARDS } from './video_engine.js';
 const CAST_ISSUE = ['Character library', '角色库'];
 
 // The optional generator owns its UI and job lifecycle; keep its contract here.
@@ -19,6 +20,9 @@ async function mountGenerator(options) {
 // A character's four views and their 1 x 4 sheet (cast_photo.js), from a photo, an uploaded picture or a description
 // (options.source: 'photo' | 'image' | 'ai').
 async function mountPhoto(options) {
+    // LTX-2.3 mode has no picture model that draws from reference pictures yet (MiniMax H3 Image is hidden, Qwen-Image 2.1
+    // is non-commercial), so a character's pictures are uploaded (video_engine.js CARDS).
+    if (CARDS) return null;
     try {
         const {mountCastPhoto} = await import('./cast_photo.js');
         const {castGenerateSupported} = await import('./cast_generate.js');
@@ -250,7 +254,13 @@ export function createCastLibrary({api, text, viewURL, uploadOne, onChange = () 
         voiceMain.append(voiceName, voicePlayer, voiceRow);
         const voiceProblem = el('div', 'fv-cast-vf-error'); voiceProblem.setAttribute('role', 'alert'); voiceProblem.hidden = true;
         voiceBox.append(voiceTitle, voiceAdd, voiceMain, voiceProblem, voiceInput);
-        dialog.append(top, name, tabs, photoPane, uploadPane, imagePane, aiPane, voiceBox, status, issue, actions); tabs.append(photoTab, uploadTab, aiTab);
+        // LTX-2.3 mode writes a card into the prompt as its name and description (freevideo_engine/ltx_cast.py), so the
+        // description is typed here; elsewhere it comes from the makers.
+        const about = el('textarea', 'fv-cast-name fv-cast-about'); about.rows = 2; about.maxLength = 1000; about.hidden = !CARDS;
+        about.placeholder = word(text('Description: how they look, what they wear (used in the prompt)', '描述：长相、穿着（写进提示词）'),
+            text('Description: what the place looks like (used in the prompt)', '描述：这个地方的样子（写进提示词）'), text('Description: what it looks like (used in the prompt)', '描述：它的样子（写进提示词）'));
+        about.setAttribute('aria-label', about.placeholder);
+        dialog.append(top, name, about, tabs, photoPane, uploadPane, imagePane, aiPane, voiceBox, status, issue, actions); tabs.append(photoTab, uploadTab, aiTab);
 
         // A refresh notice is plain secondary text; only failures are shown as errors.
         const message = (content, notice = false, spoken = '', fileName = '') => {
@@ -519,7 +529,7 @@ export function createCastLibrary({api, text, viewURL, uploadOne, onChange = () 
             try {
                 const card = await get(id);
                 if (closed) return;
-                revision = card.revision; name.value = card.name;
+                revision = card.revision; name.value = card.name; about.value = card.description || '';
                 for (let i = 0; i < SLOTS; i++) release(i);
                 // A card may have no front picture (the API does not require one): all its pictures stay, in order, and
                 // saving does not ask for a front; the front slot is only reserved while there is a front to keep first.
@@ -583,7 +593,7 @@ export function createCastLibrary({api, text, viewURL, uploadOne, onChange = () 
                 if (closed) return;
                 const sound = await voiceBody();
                 if (closed) return;
-                const body = {name: name.value.trim(), images, ...(scene && pickedLoras ? {loras: pickedLoras} : {}), ...sound};
+                const body = {name: name.value.trim(), ...(CARDS ? {description: about.value.trim() || null} : {}), images, ...(scene && pickedLoras ? {loras: pickedLoras} : {}), ...sound};
                 await value(await (id ? agentSend(api, 'PATCH', path(id), {revision, ...body})
                     : agentPost(api, '/freevideo/agent/cast', {kind, ...body})), {voice: !!sound.voice});
                 maker?.markSaved?.();
@@ -628,7 +638,7 @@ export function createCastLibrary({api, text, viewURL, uploadOne, onChange = () 
         dialog.oncancel = event => { if (event.target !== dialog) return; event.preventDefault(); close(); };
         dialog.onclose = close;
         current = {element: dialog, message, close};
-        name.value = ''; select('upload'); document.body.append(dialog); dialog.showModal(); name.focus();
+        name.value = ''; about.value = ''; select('upload'); document.body.append(dialog); dialog.showModal(); name.focus();
         // The front slot holds it where the picture maker is missing; the maker's own source slot takes it once it loads.
         if (preset.file) chooseFiles(0, [preset.file]);
         if (id) load().catch(error => message(userMessage(error, text, text('Could not open it. Try again.', '未能打开，请重试。'))));

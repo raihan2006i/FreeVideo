@@ -43,13 +43,14 @@ hidden; Qwen-Image 2.1 and Bandit Plus off unless `FREEVIDEO_ALLOW_NONCOMMERCIAL
 | Size | Up to 0.86 MP: 1280 × 704 at 16:9, 704 × 1280 portrait; sides in multiples of 32 |
 | Quality | One recipe: the distilled model's 8 steps, no guidance pass (every level runs it) |
 | LoRAs | Yes: up to 8 at once, each with its own strength, from `models/loras/ltx23` (see below) |
+| Character, scene and prop cards | Their names and descriptions go into the prompt; a card's picture can be the first frame (see below) |
 | 4K and fast upscale of a finished video | Yes (Real-ESRGAN, the same code as H3 mode; not timed in LTX mode) |
 
 A larger size or longer single generation than LTX makes is made at its largest size of the same shape and its
 longest length, and FreeVideo says so ("LTX-2.3 makes 1280 × 704 instead of …").
 
 These H3 features give a plain "… is not available with LTX-2.3" message instead: preview and upscaling a preview,
-the detailed 1.5× upscale, Fastest mode, reference pictures, clips and audio, character cards, depth
+the detailed 1.5× upscale, Fastest mode, reference pictures, clips and audio (other than cards), depth
 references, and the film's first frame or a voice as a reference. The Create panel hides the controls for them.
 
 **Known limits.** Each part of a long or extended video makes its own sound, so a join can sometimes be heard. A
@@ -75,6 +76,22 @@ Most LTX-2.3 LoRAs were trained on the full LTX-2.3 model rather than Distilled;
 Distilled model varies, so start at strength 1 and adjust.
 
 LoRAs from other people come with their own licences, usually the LTX-2 Community License as well; check each one.
+
+## Character, scene and prop cards
+
+In the Create panel, @-mention a character, scene or prop from the library as in H3 mode. LTX-2.3 takes no reference
+pictures or voices, so the card's name and description go into the prompt as plain sentences ("Maya: a woman with
+short red hair. Maya waves …") and its pictures and voice clip are not used. Write how the person looks and what they
+wear in the card's **Description** box: in LTX mode those words are all the video gets of the card. A card edited after
+its @ mention gives the prompt its new description when it is saved. In the media list, a card's picture shows
+**+ First frame** (Use as first frame) instead of a role menu: it adds the card's front view (else another whole view, else the face)
+as the first frame, replacing one already chosen, and the card stays, so its words stay in the prompt. A card picture
+usually has a plain background, so the video starts from that picture. Requests from the Agent and Autopilot with cards
+are still refused.
+
+New characters are made from your own pictures: in LTX mode the dialog shows the upload slots and a voice, and not
+**From a photo** or **Generate with AI**, which need a picture model that takes reference pictures (MiniMax H3 Image is
+hidden; Qwen-Image 2.1 is non-commercial).
 
 ## Speed and memory
 
@@ -177,6 +194,7 @@ New files hold the LTX engine; existing files only branch on the switch.
 - `ltx_devices.py`: which second card to use. `ltx_prompt.py`: FreeVideo's sectioned prompt as one description.
 - `ltx_provision.py`: download, the 4-bit text encoder copy, `machine.json`.
 - `ltx_lora.py`: which LoRAs fit (folder and header check) and applying them as hooks in the worker.
+- `ltx_cast.py`: a card's words in the prompt; `web/ltx_cards.js`: a card picture's "Use as first frame".
 
 Tests (no GPU or model needed), from the repository root with FreeVideo's Python:
 
@@ -212,8 +230,10 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/video_warm.py` | the Create panel's warm-up loads the LTX models; a picture cancels it |
 | `freevideo_engine/gpu_pool.py` | one LTX video uses every card, so no one-video-per-card queue |
 | `freevideo_engine/lora_check.py` | in LTX mode the LoRA check is `ltx_lora`'s (folder and the LTX model's layers) |
+| `freevideo_engine/comfy_media.py` | in LTX mode a reference keeps its card mark, so card pictures are known |
 | `freevideo_engine/lora_triggers.py` | in LTX mode, trigger words for LoRAs in the `ltx23` folder |
-| `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice, the LoRA tray |
+| `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice, the LoRA tray, cards and @ |
+| `web/cast_library.js` | in LTX mode a character's pictures are uploaded (no picture makers) and a card has a description box |
 | `web/lora_check.js` | the words for a LoRA outside the `ltx23` folder |
 
 After a rebase, also check whether upstream added a new feature to the Create panel or the agent API that LTX cannot
