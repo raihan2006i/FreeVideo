@@ -1,4 +1,4 @@
-import { WAN } from './video_engine.js';
+import { KEYFRAMES, WAN } from './video_engine.js';
 import { setTip } from './tip_words.js';
 import { cutTip } from './cut_tip.js';
 import './has_mirror.js';
@@ -256,8 +256,9 @@ function mediaPanel(node, mount = null) {
     const addAudio = button(text('Reference audio', '参考音频'),
         text('Add a voice, music or rhythm reference (its first 15 seconds at most are used)', '添加音色、音乐或节奏参考（最多使用前 15 秒）'), () => audioPicker.click());
     const role = el("select"); role.setAttribute("aria-label", text("Use new images as", "新图片用途"));
-    // Wan 2.2 mode takes one picture, as the first frame (freevideo_engine/wan_bridge.check_media).
-    for (const [value, label] of WAN ? [["first", text("First frame", "首帧")]]
+    // Wan 2.2 mode takes one picture, as the first frame (freevideo_engine/wan_bridge.check_media); LTX-2.3 mode a
+    // first and a last frame too (ltx_bridge.check_media).
+    for (const [value, label] of WAN ? [["first", text("First frame", "首帧")], ...(KEYFRAMES ? [["last", text("Last frame", "尾帧")]] : [])]
             : [["reference", text("Reference", "参考")], ["first", text("First frame", "首帧")], ["last", text("Last frame", "尾帧")]]) {
         const option = el("option", label); option.value = value; role.append(option);
     }
@@ -499,9 +500,10 @@ function mediaPanel(node, mount = null) {
                     ["middle", full ? middleLabels.roleFull(text) : middleLabels.role(text)], ["last", text("Last frame", "尾帧")]] : [["reference", text("Reference", "参考")]];
             // Wan 2.2 mode: an image can be the first frame; a role it cannot use stays shown (so the row says what it
             // is) but cannot be chosen, and the generation names it.
-            for (const [value, title] of (WAN ? roles.filter(([value]) => value === 'first' || value === row.role) : roles)) {
+            const usable = value => value === 'first' || (KEYFRAMES && (value === 'last' || value === 'middle'));
+            for (const [value, title] of (WAN ? roles.filter(([value]) => usable(value) || value === row.role) : roles)) {
                 const option = el("option", title); option.value = value; if (value === 'middle' && full) option.disabled = true;
-                if (WAN && value !== 'first') option.disabled = true;
+                if (WAN && !usable(value)) option.disabled = true;
                 select.append(option);
             }
             select.value = row.role;

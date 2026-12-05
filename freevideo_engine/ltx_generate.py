@@ -62,13 +62,17 @@ def ltx_model(root=None, environ=None):
 
 
 def worker_request(prompt, shape, steps, seed, output, metrics, model, *, image=None, audio='generated',
-                   gpu_budget_bytes=None, second_gpu=None):
+                   gpu_budget_bytes=None, second_gpu=None, last=None, middle=None):
     from .ltx_prompt import flatten
     request = dict(model=str(model), prompt=flatten(prompt), width=shape['width'], height=shape['height'],
                    frames=shape['frames'], steps=int(steps), seed=int(seed), output=str(output), metrics=str(metrics),
                    audio=audio)
     if image:
         request['image'] = str(image)
+    if last:
+        request['last'] = str(last)  # the last frame's picture
+    if middle:
+        request['middle'] = [dict(path=str(row['path']), frame=int(row['frame'])) for row in middle]
     if gpu_budget_bytes:
         request['gpu_budget_bytes'] = int(gpu_budget_bytes)
     if second_gpu:
@@ -83,14 +87,16 @@ def worker_command(python, request_path):
 def write_report(output, request, engine, *, level=None, started=None, extra=None):
     """video.request.json, the run summary the library and the bridge read (success, geometry, plan, timing)."""
     output = Path(output)
-    shape = dict(width=request['width'], height=request['height'], frames=request['frames'],
-                 fps=ltx_geometry.FPS, seconds=request['frames'] / ltx_geometry.FPS)
+    count = request['frames'] - (int(request.get('context_frames') or 0) if request.get('context') else 0)
+    shape = dict(width=request['width'], height=request['height'], frames=count,
+                 fps=ltx_geometry.FPS, seconds=count / ltx_geometry.FPS)
     timings = engine.get('timings') or {}
     report = dict(success=engine.get('success') is True and output.is_file() and output.stat().st_size > 0,
                   video_model='ltx23', model=engine.get('model'), geometry=shape,
                   sampling_plan=engine.get('sampling_plan'), seed=request['seed'], steps=request['steps'],
                   prompt_used=request['prompt'], audio=request.get('audio', 'generated'),
-                  task='i2v' if request.get('image') else 't2v',
+                  task=('fl2v' if request.get('image') else 'l2v') if request.get('last')
+                  else 'i2v' if request.get('image') else 't2v',
                   video=dict(sample_seconds=timings.get('sampling_seconds'),
                              torch_peak_reserved_bytes=engine.get('peak_vram_reserved_bytes')),
                   resources=dict(ram=dict(process_tree_peak_guard_bytes=engine.get('peak_private_bytes'),

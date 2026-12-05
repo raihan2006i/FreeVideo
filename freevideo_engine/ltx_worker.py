@@ -353,8 +353,87 @@ def second_card_reserve(request):
 
     Measured on an RTX 3060 Ti at 544 x 960 x 121 frames (8160 tokens): a block's work took more than 2.3 GB, so
     14 resident blocks (5 GB) of a free 7 GB ran out. 384 KiB a token, plus 1 GiB for the inputs it is given."""
-    tokens = (request['width'] // 32) * (request['height'] // 32) * ((request['frames'] - 1) // 8 + 1)
+    tokens = (request['width'] // 32) * (request['height'] // 32) * ((request['frames'] - 1) // 8 + 1 + keyframes(request))
     return int(2 ** 30 + tokens * 384 * 1024)
+
+
+def keyframes(request):
+    """Pictures a video passes through after its first frame: a last frame and middle frames. Each adds one latent
+    frame of tokens to the work (diffusers appends it beside the video's own)."""
+    return (1 if request.get('last') else 0) + len(request.get('middle') or ())
+
+
+def pipeline_kind(request):
+    """Text-to-video, first frame (image-to-video), or keyframes (a last frame or middle frames, with or without a
+    first frame: LTX2ConditionPipeline)."""
+    from diffusers import LTX2ConditionPipeline, LTX2ImageToVideoPipeline, LTX2Pipeline
+    if keyframes(request) or request.get('context'):
+        return LTX2ConditionPipeline
+    return LTX2ImageToVideoPipeline if request.get('image') else LTX2Pipeline
+
+
+def context_frames(path, count, width, height):
+    """The last ``count`` frames of the video a part continues, each fitted to the canvas as a first frame is."""
+    import av
+    from PIL import Image, ImageOps
+    from collections import deque
+    try:
+        with av.open(str(path)) as container:
+            tail = deque((frame.to_image() for frame in container.decode(video=0)), maxlen=count)
+    except (OSError, ValueError, av.FFmpegError) as error:
+        raise LtxUnsupported('The video to continue could not be read.') from error
+    if len(tail) < count:
+        raise LtxUnsupported('The video to continue is too short: it needs at least %d frames.' % count)
+    return [ImageOps.fit(frame.convert('RGB'), (int(width), int(height)), method=Image.LANCZOS, centering=(.5, .5))
+            for frame in tail]
+
+
+def keyframe_conditions(request, pipe):
+    """The pictures as LTX2ConditionPipeline conditions, each at its own frame number.
+
+    diffusers reads a condition's index as a latent frame and places a picture there at pixel frame (index - 1) * 8 + 1,
+    the start of that latent frame's eight; a last frame would then sit seven frames before the end. LTX-2's own
+    keyframe pipeline places a picture at any pixel frame, so each picture keeps a latent index of its own (for the
+    order and the token count) and its position is set to the frame asked for."""
+    from diffusers.pipelines.ltx2.pipeline_ltx2_condition import LTX2VideoCondition
+    frames = request['frames']
+    latents = (frames - 1) // 8 + 1
+    wanted = []  # (frame, picture path), in time order
+    for row in request.get('middle') or ():
+        wanted.append((int(row['frame']), row['path']))
+    if request.get('last'):
+        wanted.append((frames - 1, request['last']))
+    wanted.sort()
+    conditions, placed, used = [], [], set()
+    if request.get('context'):
+        # A continued part: the previous video's last frames are this video's first ones (dropped when it is saved).
+        conditions.append(LTX2VideoCondition(frames=context_frames(request['context'], request['context_frames'],
+                                                                   request['width'], request['height']),
+                                             index=0, strength=1.0))
+        used.update(range((request['context_frames'] - 1) // 8 + 1))
+    elif request.get('image'):
+        conditions.append(LTX2VideoCondition(frames=first_frame(request['image'], request['width'], request['height']),
+                                             index=0, strength=1.0))
+    for frame, path in wanted:
+        if not 1 <= frame <= frames - 1:
+            raise LtxUnsupported('A keyframe at frame %d is outside the %d-frame video.' % (frame, frames))
+        index = min(latents - 1, max(1, round((frame - 1) / 8) + 1))
+        while index in used and index < latents - 1:
+            index += 1
+        if index in used:
+            index = max(1, min(used) - 1)
+        used.add(index)
+        conditions.append(LTX2VideoCondition(frames=first_frame(path, request['width'], request['height']),
+                                             index=index, strength=1.0))
+        placed.append(frame)
+    positions = iter(placed)
+    default = type(pipe)._prepare_keyframe_coords.__get__(pipe)  # the class's own: a kept pipe is reused
+
+    def at_frame(*args, **kwargs):
+        kwargs['pixel_frame_idx'] = next(positions)
+        return default(*args, **kwargs)
+    pipe._prepare_keyframe_coords = at_frame
+    return conditions, placed
 
 
 def resident_count(total_blocks, block_bytes, free_bytes, reserve_bytes):
@@ -404,7 +483,7 @@ def load(request, torch, device, metrics, ram=None, second=None):
     transformer = load_transformer_fp8(Path(request['model']) / 'transformer', torch)
     if ram is not None:
         ram.mark('transformer_read')
-    kind = LTX2ImageToVideoPipeline if request.get('image') else LTX2Pipeline
+    kind = pipeline_kind(request)
     pipe = kind.from_pretrained(request['model'], transformer=transformer, text_encoder=None, tokenizer=None,
                                 torch_dtype=torch.bfloat16)
     if ram is not None:
@@ -457,8 +536,7 @@ KEPT = {}
 
 def pipeline(request, torch, device, metrics, ram, second, keep, count=True):
     """The pipeline for this request: the kept one when it fits, else a fresh load (kept when ``keep``)."""
-    from diffusers import LTX2ImageToVideoPipeline, LTX2Pipeline
-    kind = LTX2ImageToVideoPipeline if request.get('image') else LTX2Pipeline
+    kind = pipeline_kind(request)
     key = (str(request['model']), None if second is None else str(second))
     pipe = KEPT.get('pipe') if KEPT.get('key') == key else None
     if pipe is not None and KEPT.get('resident') and second_card_reserve(request) > KEPT['reserve']:
@@ -627,7 +705,12 @@ def generate(request, keep=False):
             return values
 
         extra = {}
-        if request.get('image'):
+        if keyframes(request) or request.get('context'):
+            extra['conditions'], placed = keyframe_conditions(request, pipe)
+            metrics['keyframes'] = dict(first=bool(request.get('image')), frames=placed)
+            if request.get('context'):
+                metrics['continued'] = dict(source=request['context'], context_frames=request['context_frames'])
+        elif request.get('image'):
             extra['image'] = first_frame(request['image'], request['width'], request['height'])
             metrics['first_frame'] = dict(source_size=list(extra['image'].info.get('source_size', ())), fit='cover')
         generator = torch.Generator('cpu').manual_seed(int(request['seed']) % (1 << 63))
@@ -665,10 +748,16 @@ def generate(request, keep=False):
         saved = time.perf_counter()
         pixels = (np.clip(frames, 0., 1.) * 255. + .5).astype(np.uint8)
         del frames
+        context = int(request.get('context_frames') or 0) if request.get('context') else 0
+        if context:
+            # The previous video's frames this part started from, and the sound under them, are not saved again.
+            pixels = pixels[context:]
+            if sound is not None:
+                sound = sound[..., round(context * rate / 24):]
         write_mp4(pixels, output, None if sound is None else stereo_at(sound, rate))
         metrics['timings']['save_seconds'] = time.perf_counter() - saved
         metrics.update(success=True, phase='complete', output=str(output), audio=request.get('audio', 'generated'),
-                       audio_source_rate=rate, seconds=request['frames'] / 24)
+                       audio_source_rate=rate, seconds=len(pixels) / 24)
     except BaseException as error:
         drop_kept(torch)  # a failed or cancelled run leaves nothing half-used behind
         metrics['error'] = repr(error)

@@ -105,17 +105,19 @@ def _machine_backend():
 
 def supported():
     """Platform capability, without loading Torch or probing a GPU."""
-    from .video_model import current, open_mode
+    from .video_model import current, ltx_mode, open_mode
     if open_mode():
-        return False, current()  # Continuing a video is MiniMax H3's; an open-model mode makes one block.
+        # Wan 2.2 mode makes one block. LTX-2.3 mode continues a video from its last frames (ltx_bridge).
+        return (True, None) if ltx_mode() else (False, current())
     if _machine_backend() not in ('cuda', 'mps'):
         return False, 'unsupported_device'
     return True, None
 
 
 def previews_supported(backend=None):
-    """A continued part can stop at its first pass and be finished from it: NVIDIA only."""
-    return (backend or _machine_backend()) == 'cuda'
+    """A continued part can stop at its first pass and be finished from it: NVIDIA only (MiniMax H3's)."""
+    from .video_model import open_mode
+    return (backend or _machine_backend()) == 'cuda' and not open_mode()
 
 
 def validate_frames(frames):

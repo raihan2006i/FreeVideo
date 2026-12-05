@@ -479,7 +479,9 @@ class FreeVideoGenerate(io.ComfyNode):
         output_root = Path(folder_paths.get_output_directory()).resolve()
 
         def kept(exported):
-            if not options.get('continue_from'):
+            from .video_model import ltx_mode
+            if not options.get('continue_from') or ltx_mode():
+                # LTX-2.3 mode keeps a continued part's last and middle frames as keyframes (ltx_bridge.check_media).
                 return exported
             before = len(notes)
             result = continued(exported, notes)

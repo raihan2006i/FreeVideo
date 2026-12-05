@@ -42,4 +42,4 @@ def page_settings():
         return dict(model='h3')
     return dict(model='ltx23', label='LTX-2.3', presets=list(PRESETS), recommended=RECOMMENDED,
                 max_pixels=lg.MAX_PIXELS / 1024 ** 2, min_seconds=SECONDS[0], max_seconds=SECONDS[-1],
-                default_seconds=5, levels=dict(lg.LEVELS), audio=True)
+                default_seconds=5, levels=dict(lg.LEVELS), audio=True, keyframes=True)

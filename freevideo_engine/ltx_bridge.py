@@ -21,9 +21,10 @@ from .monitoring import save
 LABEL = 'LTX-2.3'
 WORKER_ALLOCATOR = 'backend:native,expandable_segments:True'
 NOT_AVAILABLE = 'is not available with LTX-2.3.'
-LONG_VIDEO_MESSAGE = ('LTX-2.3 mode makes one video of at most %d seconds and cannot continue it into a longer one.'
+# Said when a video longer than one part is asked for and parts cannot be run here (no chain runner).
+LONG_VIDEO_MESSAGE = ('LTX-2.3 mode makes a video longer than %d seconds in parts, and parts cannot be run here.'
                       % (ltx_geometry.MAX_FRAMES // ltx_geometry.FPS))
-LONG_VIDEO_NEXT = ('Ask for %d seconds or less, or make several videos and join them in the editor.'
+LONG_VIDEO_NEXT = ('Ask for %d seconds or less, or start FreeVideo with the continuous generation backend.'
                    % (ltx_geometry.MAX_FRAMES // ltx_geometry.FPS))
 
 
@@ -100,28 +101,51 @@ def check_request(*, preview=False, refine_from=None, continue_from=None, upscal
         _refuse('Preview')
     if isinstance(optional_text(refine_from), str) and optional_text(refine_from).strip():
         _refuse('Upscaling a preview')
-    if continue_from is not None:
-        _refuse('Continuing a video (long videos and continued parts)')
     if isinstance(optional_text(upscale_from), str) and optional_text(upscale_from).strip():
         _refuse('The detailed 1.5x upscale of a finished video (it uses the H3 model; the 4K and fast upscales work)')
     if fast_mode is not None:
         _refuse('Fastest mode')
     if first_frame_reference:
         _refuse('The film\'s first frame as a reference')
-    if voice_reference:
+    if voice_reference and continue_from is None:
+        # The chain runner asks every continued part to keep the voice (comfy_chain.ComfyHost.inputs); LTX-2.3
+        # carries on from the previous part's last frames and makes its own sound, so it is not refused there.
         _refuse('A voice reference')
-    if hide_tail:
-        _refuse('Hide tail')
+    # hide_tail (MiniMax H3 makes a few extra frames at the end of a part that another continues, then hides them) is
+    # asked of every part but the last by the chain runner; LTX-2.3 continues from frames it shows, so it is ignored.
 
 
 def validate_request(width, height, seconds, *, frames=None, continue_from=None):
     """LTX's canvas for the page's size and length; larger or longer than LTX mode makes is made at its largest size
     of the same shape and its longest length, and `adjusted` tells the caller (see adjustment_note)."""
-    if continue_from is not None:
-        _refuse('Continuing a video (long videos and continued parts)')
     if frames is None and (isinstance(seconds, bool) or not isinstance(seconds, (float, int)) or not seconds > 0):
         raise ValueError('Duration must be a positive number of seconds.')
+    if continue_from is not None:
+        check_continued(continue_from, width, height)
+        if frames is not None:
+            # A part of a long video (chain_plan) counts MiniMax H3's overlap in its frames; LTX-2.3's own context
+            # (ltx_geometry.CONTEXT_FRAMES) is added by ltx_geometry.continued.
+            from .chain_plan import OVERLAP
+            frames = max(1, int(frames) - OVERLAP)
+        return ltx_geometry.continued(width, height, frames=frames, seconds=None if frames is not None else seconds)
     return ltx_geometry.geometry(width, height, frames=frames, seconds=None if frames is not None else seconds)
+
+
+def check_continued(path, width, height):
+    """The video a part continues: readable, long enough, and of the same shape as the new part."""
+    import av
+    try:
+        with av.open(str(path)) as container:
+            stream = container.streams.video[0]
+            size, count = (stream.codec_context.width, stream.codec_context.height), stream.frames
+    except (OSError, ValueError, IndexError, av.FFmpegError):
+        raise ValueError('The video to continue could not be read.') from None
+    if count and count < ltx_geometry.CONTEXT_FRAMES:
+        raise ValueError('The video to continue is too short to carry on from (it needs at least %.1f s).'
+                         % (ltx_geometry.CONTEXT_FRAMES / ltx_geometry.FPS))
+    if abs(size[0] / size[1] - width / height) > .02 * width / height:
+        raise ValueError('Use the same aspect ratio as the previous video (%d × %d).' % size)
+    return size
 
 
 def adjustment_note(shape):
@@ -156,8 +180,9 @@ def agent_problems(spec, prefix=''):
     if spec.get('loras'):
         problems.append(diagnostic(prefix + '/loras', 'empty (LTX-2.3 mode takes no LoRAs)', None))
     for key, value in (spec.get('media') or {}).items():
-        if value and key != 'first':
-            problems.append(diagnostic(prefix + '/media/' + key, 'absent (LTX-2.3 mode takes only a first frame)', None))
+        if value and key not in KEYFRAME_KEYS:
+            problems.append(diagnostic(prefix + '/media/' + key,
+                                       'absent (LTX-2.3 mode takes first, last and middle frames only)', None))
     for problem in problems:
         problem['message'] = problem['message'].replace('; received None.', '.')
     return problems
@@ -166,7 +191,16 @@ def agent_problems(spec, prefix=''):
 def agent_plan(result, spec):
     """The agent API's /plan answer with what LTX-2.3 makes: its size, length and steps, and a note when they differ
     from the request."""
-    shape = validate_request(spec['width'], spec['height'], spec['seconds'], frames=spec.get('frames'))
+    planned = result.get('chain_plan') or {}
+    parts = bool(planned.get('blocks')) and not planned.get('single')
+    if spec.get('continue_from'):
+        # The new part after a saved video (spec frames are the new frames, as chain_plan counts them).
+        shape = ltx_geometry.continued(spec['width'], spec['height'], frames=spec.get('frames'),
+                                       seconds=None if spec.get('frames') else spec['seconds'])
+    elif parts:
+        shape = validate_request(spec['width'], spec['height'], None, frames=planned['blocks'][0]['frames'])
+    else:
+        shape = validate_request(spec['width'], spec['height'], spec['seconds'], frames=spec.get('frames'))
     level = spec.get('quality')
     if level not in ltx_geometry.LEVELS:
         level = steps_for(spec['base_steps'], spec['two_pass'], spec['refine_steps'], spec.get('step_cache'),
@@ -177,29 +211,56 @@ def agent_plan(result, spec):
     result['sampling'] = dict(two_pass=False, total_steps=steps, level=level, video_model='ltx23',
                               first_pass=dict(width=shape['width'], height=shape['height'], frames=shape['frames']),
                               second_pass=None)
-    result['chain_plan'] = dict(seconds=shape['seconds'], frames=shape['frames'], single=True, hide_frames=0,
-                                blocks=[dict(seconds=shape['seconds'], frames=shape['frames'], new_frames=shape['frames'])])
+    if parts:
+        # Longer than one part: the parts as planned (each at most ltx_geometry.MAX_FRAMES; the first part is
+        # the canvas above, and every next one continues from the part before it).
+        result['geometry'].update(seconds=planned['seconds'], frames=round(planned['seconds'] * shape['fps']))
+    else:
+        result['chain_plan'] = dict(seconds=shape['seconds'], frames=shape['frames'], single=True, hide_frames=0,
+                                    blocks=[dict(seconds=shape['seconds'], frames=shape['frames'],
+                                                 new_frames=shape['frames'])])
     result['warnings'] = [w for w in result['warnings'] if not w.startswith('Longer than 15 s')]
-    note = adjustment_note(shape)
+    note = adjustment_note(dict(shape, requested=dict(shape['requested'], frames=shape['frames'])) if parts else shape)
     if note:
         result['warnings'].append(note + '.')
     return result
 
 
+KEYFRAME_KEYS = ('first', 'last', 'middle')
+
+
 def check_media(media):
-    """LTX-2.3 mode takes at most one picture, as the first frame (for now); anything else is refused by name."""
+    """LTX-2.3 mode takes pictures as keyframes: a first frame, a last frame, and middle frames between them (each
+    {'path', 'frame'}). Anything else is refused by name. Returns {'first', 'last', 'middle'} as present."""
     media = media or {}
-    names = dict(last='A last frame', middle='Using middle keyframes',
-                 references='Using reference pictures, clips, audio or character cards', loras='Using LoRAs',
+    names = dict(references='Using reference pictures, clips, audio or character cards', loras='Using LoRAs',
                  audio='Using reference or original audio', depth='Using depth references')
     for key, value in media.items():
-        if key in ('first', 'version', 'schema_version') or not value:
+        if key in KEYFRAME_KEYS + ('version', 'schema_version') or not value:
             continue
         _refuse(names.get(key, 'The input "%s"' % key))
-    first = media.get('first')
-    if first is not None and not isinstance(first, str):
-        raise ValueError('The first frame must be a picture.')
-    return first
+    chosen = {}
+    for key in ('first', 'last'):
+        if media.get(key) is not None:
+            if not isinstance(media[key], str):
+                raise ValueError('The %s frame must be a picture.' % key)
+            chosen[key] = media[key]
+    middle = media.get('middle') or []
+    if middle:
+        if not ('first' in chosen and 'last' in chosen):
+            raise ValueError('Middle frames need both a first frame and a last frame.')
+        if not isinstance(middle, list) or not all(isinstance(row, dict) and isinstance(row.get('path'), str)
+                                                    and type(row.get('frame')) is int for row in middle):
+            raise ValueError('A middle frame must be a picture at a frame number.')
+        chosen['middle'] = [dict(path=row['path'], frame=row['frame']) for row in middle]
+    return chosen
+
+
+def task_name(media):
+    """The run's task, as video.request.json names it (ltx_generate.write_report): t2v, i2v, l2v or fl2v."""
+    if media.get('last'):
+        return 'fl2v' if media.get('first') else 'l2v'
+    return 'i2v' if media.get('first') else 't2v'
 
 
 def generate(prompt, width, height, seconds, seed, output_directory, *,
@@ -232,7 +293,7 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
     if type(seed) is not int or not 0 <= seed < 2 ** 64:
         raise ValueError('Seed must be a whole number from 0 to 2^64 - 1')
     level, steps = steps_for(base_steps, two_pass, refine_steps, step_cache, upscale_factor)
-    shape = validate_request(width, height, seconds, frames=frames)
+    shape = validate_request(width, height, seconds, frames=frames, continue_from=continue_from)
     source = Path(source or source_root()).resolve()
     root, machine, python, model, environment, second = worker_setup(source, environ)
     run = Path(output_directory).resolve() / 'FreeVideo' / time.strftime('%Y-%m-%d', time.gmtime()) / uuid.uuid4().hex
@@ -292,25 +353,37 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
         send_progress({'label': 'Preparing video'})
         if interrupted:
             interrupted()
-        image = None
+        keys = {}
         if export_inputs:
             send_progress({'label': 'Retaining and checking input media', 'timing_phase': 'encoding'})
             extra = export_inputs(run, dict(shape)) or {}
             if extra.get('conditioning'):
                 _refuse('Saved H3 conditioning')
-            image = check_media(extra.get('media'))
+            keys = check_media(extra.get('media'))
             if extra.get('media'):
                 save(run / 'media.json', extra['media'])
                 from .private_refs import hold
                 hold('video:' + run.name, extra['media'])
-        request = worker_request(prompt, shape, steps, seed, output, run / 'video.engine.json', model, image=image,
+        request = worker_request(prompt, shape, steps, seed, output, run / 'video.engine.json', model,
+                                 image=keys.get('first'), last=keys.get('last'), middle=keys.get('middle'),
                                  second_gpu=second.name if second else None)
         if not request['prompt'] and allow_empty_prompt is not True:
             raise ValueError('The prompt is empty for LTX-2.3.')
         save(staged, request)
         state['prompt_used'] = request['prompt']
-        if image:
-            state['task'] = 'i2v'
+        if continue_from is not None:
+            if keys.get('first'):
+                raise ValueError('A continued part starts where the previous video ends, so it takes no first frame. '
+                                 'Remove the first frame, or clear "Extend from video".')
+            # The worker makes the previous video's last frames and the new ones together (ltx_geometry.continued).
+            request.update(frames=shape['worker_frames'], context=str(continue_from),
+                           context_frames=shape['context_frames'])
+            for row in request.get('middle') or ():
+                row['frame'] += shape['context_frames']
+            save(staged, request)
+            state['continued_from'] = str(continue_from)
+        if keys:
+            state['task'] = task_name(keys)
         save(run / 'comfy-request.json', state)
         note = adjustment_note(shape)
         if note:

@@ -32,6 +32,11 @@ def single_frame_limit(spec, *, port=None, table=None):
     change the accepted canvas or number of parts. Old receipts also keep their
     unknown limit when no capability source is supplied.
     """
+    from ..video_model import ltx_mode
+    if ltx_mode():
+        # One LTX-2.3 generation is at most ltx_geometry.MAX_FRAMES at every size and quality it offers.
+        from ..ltx_geometry import MAX_FRAMES
+        return MAX_FRAMES
     if 'single_max_frames' in spec:
         return spec['single_max_frames']
     if table is None:

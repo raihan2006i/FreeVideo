@@ -58,7 +58,7 @@ import { requestText, shownRewrite } from './prompt_sections.js';
 import { createRequestAssets, enabledLoras, referenceFiles } from './request_assets.js';
 import { promptDraftTrouble, rememberPromptDraft, restorePromptDraft, savePromptDraft, trackPromptDraft, watchPromptDraftTrouble } from './prompt_draft.js';
 import { canvasDimensions, imageSizeSelection } from './studio_size.js';
-import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN } from './video_engine.js';
+import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES } from './video_engine.js';
 import { createCapabilityView, capabilityContext, setupNote } from './capability_view.js';
 import { createOtherUsageNotice } from './other_usage.js';
 import { openEditorView } from './editor_loader.js';
@@ -3939,7 +3939,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
         chips: [
             {id: 'media', tray: 'media', icon: 'media', read: () => {
                 const n = mediaCount();
-                return {label: t('Media', '素材'), badge: n || null, tip: [t('Media', '素材'), WAN ? t('Add a first-frame image', '加一张首帧图片') : t('Add reference images, video and sound', '加参考图、视频和声音')]};
+                return {label: t('Media', '素材'), badge: n || null, tip: [t('Media', '素材'), KEYFRAMES ? t('Add first, last or middle frame images', '加首帧、尾帧或中间帧图片') : WAN ? t('Add a first-frame image', '加一张首帧图片') : t('Add reference images, video and sound', '加参考图、视频和声音')]};
             }},
             {element: mention},
             {element: framePicker.element},

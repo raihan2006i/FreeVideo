@@ -104,7 +104,9 @@ class LtxMode(unittest.TestCase):
 
     def test_h3_preloads_and_compiles_are_off(self):
         from freevideo_engine import background_compile, continuation, encoder_prewarm, video_warm
-        self.assertEqual(continuation.supported(), (False, 'ltx23'))
+        # LTX-2.3 continues a video from its last frames (ltx_bridge); H3's part previews stay off.
+        self.assertEqual(continuation.supported(), (True, None))
+        self.assertFalse(continuation.previews_supported('cuda'))
         self.assertEqual(encoder_prewarm.startup_files({'encoder': 'x', 'checkpoint': 'y'}, 'rerun'), [])
         compile_ = background_compile.BackgroundCompile()
         self.assertFalse(compile_.start(['never-run'], environment={}, cwd='.', log='x.log', lock='x.lock',
@@ -165,19 +167,36 @@ class Refusals(unittest.TestCase):
         self.assertIn('LTX-2.3', str(caught.exception))
 
     def test_request_options(self):
-        for option, words in (('preview', 'Preview'), ('fast_mode', 'Fastest mode'), ('hide_tail', 'Hide tail'),
+        for option, words in (('preview', 'Preview'), ('fast_mode', 'Fastest mode'),
                               ('voice_reference', 'voice reference'), ('first_frame_reference', 'first frame')):
             with self.subTest(option=option):
                 self.assertRefused(lambda: ltx_bridge.check_request(**{option: 1}), words)
-        self.assertRefused(lambda: ltx_bridge.check_request(continue_from='x.mp4'), 'Continuing a video')
         ltx_bridge.check_request()
+        # A part of a long video: the chain runner's hide_tail and voice_reference are not refused there.
+        ltx_bridge.check_request(continue_from='x.mp4', hide_tail=True, voice_reference=True)
+        ltx_bridge.check_request(hide_tail=True)
 
     def test_media(self):
-        self.assertEqual(ltx_bridge.check_media({'first': 'a.png'}), 'a.png')
-        for key, words in (('last', 'last frame'), ('middle', 'keyframes'), ('references', 'reference'),
-                           ('audio', 'audio')):
+        self.assertEqual(ltx_bridge.check_media({'first': 'a.png'}), {'first': 'a.png'})
+        self.assertEqual(ltx_bridge.check_media({'last': 'b.png'}), {'last': 'b.png'})
+        both = {'first': 'a.png', 'last': 'b.png', 'middle': [{'path': 'm.png', 'frame': 60}]}
+        self.assertEqual(ltx_bridge.check_media(both), both)
+        self.assertEqual([ltx_bridge.task_name(m) for m in ({}, {'first': 1}, {'last': 1}, both)],
+                         ['t2v', 'i2v', 'l2v', 'fl2v'])
+        with self.assertRaises(ValueError):
+            ltx_bridge.check_media({'first': 'a.png', 'middle': [{'path': 'm.png', 'frame': 60}]})
+        for key, words in (('references', 'reference'), ('audio', 'audio'), ('loras', 'LoRA')):
             with self.subTest(key=key):
                 self.assertRefused(lambda: ltx_bridge.check_media({key: ['x']}), words)
+
+    def test_continued_canvas(self):
+        part = lg.continued(544, 960, seconds=5)
+        self.assertEqual((part['frames'], part['worker_frames'], part['context_frames']), (120, 137, 17))
+        self.assertEqual(part['frames'] % 8, 0)
+        self.assertEqual(lg.continued(544, 960, seconds=20)['frames'], lg.MAX_FRAMES - lg.CONTEXT_FRAMES)
+        with mock.patch.object(ltx_bridge, 'check_continued', lambda *a: (544, 960)):
+            # A part of a long video names MiniMax H3's overlap (22 frames) in its frame count.
+            self.assertEqual(ltx_bridge.validate_request(544, 960, None, frames=22 + 120, continue_from='x.mp4')['frames'], 120)
 
     def test_steps(self):
         self.assertEqual(lg.steps_for('high'), 8)
@@ -193,8 +212,9 @@ class Refusals(unittest.TestCase):
         self.assertEqual(result['sampling']['total_steps'], 8)
         self.assertFalse(any('silent' in w for w in result['warnings']))  # LTX makes sound
         self.assertEqual(ltx_bridge.agent_problems(dict(spec, media={'first': {'file': 'a.png'}})), [])
-        self.assertEqual([p['path'] for p in ltx_bridge.agent_problems(dict(spec, media={'last': {'file': 'b'}}))],
-                         ['/media/last'])
+        self.assertEqual(ltx_bridge.agent_problems(dict(spec, media={'last': {'file': 'b'}})), [])
+        self.assertEqual([p['path'] for p in ltx_bridge.agent_problems(dict(spec, media={'references': [{'file': 'b'}]}))],
+                         ['/media/references'])
 
 
 class Prompt(unittest.TestCase):
@@ -238,7 +258,7 @@ class NoH3Weights(unittest.TestCase):
     """The LTX modules use only reviewed FreeVideo modules, none of which reads an H3 / VDN file: plumbing
     (processes, locks, the GPU list, progress, reports, metadata, the input-file register), the bridge's lease and event helpers,
     and Wan mode's own reviewed helpers (wan_worker's memory sampler and first-frame fit, wan_prompt's sections)."""
-    ALLOWED = {'adaptive', 'agent.schema', 'comfy_bridge', 'comfy_capabilities', 'comfy_continuation',
+    ALLOWED = {'adaptive', 'agent.schema', 'chain_plan', 'comfy_bridge', 'comfy_capabilities', 'comfy_continuation',
                'comfy_environment', 'comfy_metadata', 'comfy_progress', 'gpu_pool', 'locking', 'ltx_bridge',
                'ltx_devices', 'ltx_generate', 'ltx_resident',
                'ltx_geometry', 'ltx_prompt', 'monitoring', 'private_refs', 'processes', 'prompt_vlm.receipt',
@@ -270,7 +290,8 @@ class NoH3Weights(unittest.TestCase):
         self.assertFalse([m for m in modules if 'vdn' in m.lower() or 'minimax' in m.lower()])
         names = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module == 'diffusers'
                  for alias in node.names}
-        self.assertLessEqual(names, {'LTX2Pipeline', 'LTX2ImageToVideoPipeline', 'LTX2VideoTransformer3DModel'})
+        self.assertLessEqual(names, {'LTX2Pipeline', 'LTX2ImageToVideoPipeline', 'LTX2ConditionPipeline',
+                                      'LTX2VideoTransformer3DModel'})
 
 
 if __name__ == '__main__':
@@ -486,6 +507,28 @@ class KeptEncoder(unittest.TestCase):
                                                          mem_get_info=lambda i: (7 << 30, 8 << 30)))
             self.assertEqual(ltx_worker.encoder_choice({'second_gpu': 'x', 'model': 'nowhere/LTX'}, torch, True),
                              'full')
+
+    def test_keyframes_sit_at_their_own_frames(self):
+        from types import SimpleNamespace
+        from freevideo_engine import ltx_worker
+        calls = []
+
+        class Pipe:
+            def _prepare_keyframe_coords(self, **kwargs):
+                calls.append(kwargs['pixel_frame_idx'])
+        pipe = Pipe()
+        request = dict(width=544, height=960, frames=121, image='a.png', last='z.png',
+                       middle=[dict(path='m.png', frame=60), dict(path='n.png', frame=61)])
+        with mock.patch.object(ltx_worker, 'first_frame', lambda path, w, h: path):
+            conditions, placed = ltx_worker.keyframe_conditions(request, pipe)
+        self.assertEqual(placed, [60, 61, 120])
+        self.assertEqual([(c.frames, c.index) for c in conditions], [('a.png', 0), ('m.png', 8), ('n.png', 9), ('z.png', 15)])
+        for _ in placed:
+            pipe._prepare_keyframe_coords(pixel_frame_idx=None)
+        self.assertEqual(calls, [60, 61, 120])
+        self.assertEqual(ltx_worker.keyframes(request), 3)
+        self.assertIs(ltx_worker.pipeline_kind(dict(image='a')).__name__, 'LTX2ImageToVideoPipeline')
+        self.assertIs(ltx_worker.pipeline_kind(request).__name__, 'LTX2ConditionPipeline')
 
     def test_where_the_copy_lives(self):
         from freevideo_engine.ltx_worker import encoder_cache

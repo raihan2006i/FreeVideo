@@ -13,6 +13,9 @@ SIDE_STEP = 32                     # the VAE compresses space 32x
 MIN_SIDE = 256
 MAX_PIXELS = 1280 * 704            # 0.86 MP, the same ceiling as Wan mode until larger sizes are measured
 DEFAULT_WIDTH, DEFAULT_HEIGHT = 1280, 704
+# A continued part starts from the previous video's last frames (0.71 s, 8n+1 so they are whole latent frames): the
+# model sees how things move and carries on; those frames are not saved again (ltx_worker).
+CONTEXT_FRAMES = 17
 
 # The distilled model has one schedule: 8 steps with no guidance pass (diffusers DISTILLED_SIGMA_VALUES). Every
 # FreeVideo quality name runs it until a slower, more detailed recipe is measured.
@@ -66,6 +69,17 @@ def fit(width, height):
         else:
             h -= SIDE_STEP
     return w, h
+
+
+def continued(width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT, frames=None, seconds=None):
+    """The canvas of a part that continues a video: `frames` new frames (a multiple of 8) after the previous video's
+    last CONTEXT_FRAMES, which the worker is given too (`worker_frames`); at most MAX_FRAMES - CONTEXT_FRAMES new."""
+    asked = int(frames) if frames is not None else round(float(seconds) * FPS) if seconds is not None else MAX_FRAMES
+    whole = geometry(width, height, frames=asked + CONTEXT_FRAMES)
+    new = whole['frames'] - CONTEXT_FRAMES
+    return dict(whole, frames=new, seconds=new / FPS, worker_frames=whole['frames'], context_frames=CONTEXT_FRAMES,
+                requested=dict(whole['requested'], frames=asked),
+                adjusted=(whole['width'], whole['height'], new) != (int(width), int(height), asked))
 
 
 def geometry(width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT, frames=None, seconds=None):

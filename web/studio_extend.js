@@ -1,6 +1,6 @@
 import {continuationUpscale} from './sampling_effort.js';
 import {fileState} from './output_download.js';
-import {WAN} from './video_engine.js';
+import {LTX, WAN} from './video_engine.js';
 export const EXTEND_PROPERTY = 'freevideo_extend';
 export const EXTEND_TEXT = Object.freeze({
     action: ['Extend', '接着生成'],
@@ -16,7 +16,9 @@ export const extendText = (t, key) => t(...EXTEND_TEXT[key]);
 // Result cards and Creations continue on the editor timeline independently.
 export const EXTEND_ENTRY_OPEN = false;
 export function canExtend(record) {
-    if (WAN) return false;  // Wan 2.2 makes one video of at most 5 s and cannot continue one (freevideo_engine/continuation.py).
+    // Wan 2.2 makes one video of at most 5 s and cannot continue one; LTX-2.3 carries on from a video's last frames
+    // (freevideo_engine/continuation.py, ltx_bridge.py).
+    if (WAN && !LTX) return false;
     return Boolean(record?.video && /\.mp4$/i.test(record.video) && !record.preview
         && record.has_video !== false && !['image', 'audio'].includes(record.kind)
         && record.exists !== false && record.missing !== true);
