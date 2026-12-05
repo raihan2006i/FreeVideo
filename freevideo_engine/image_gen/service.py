@@ -115,11 +115,11 @@ INVALID_ERRORS = frozenset(('invalid_request', 'invalid_prompt', 'invalid_dimens
 
 
 def wan_license_rows(rows):
-    """Wan 2.2 mode keeps FreeVideo commercial-safe: MiniMax H3 Image (its licence excludes the UK, EU, US and South
-    Korea) is hidden, and Qwen-Image 2.1 (non-commercial licence) is shown off unless FREEVIDEO_ALLOW_NONCOMMERCIAL is
-    set, then labelled non-commercial. Outside Wan mode the rows are returned unchanged."""
-    from ..video_model import allow_noncommercial, wan_mode
-    if not wan_mode():
+    """Open-model modes (Wan 2.2, LTX-2.3) keep FreeVideo usable commercially: MiniMax H3 Image (its licence excludes
+    the UK, EU, US and South Korea) is hidden, and Qwen-Image 2.1 (non-commercial licence) is shown off unless
+    FREEVIDEO_ALLOW_NONCOMMERCIAL is set, then labelled non-commercial. In H3 mode the rows are returned unchanged."""
+    from ..video_model import allow_noncommercial, open_mode
+    if not open_mode():
         return rows
     kept = []
     for row in rows:
@@ -134,9 +134,9 @@ def wan_license_rows(rows):
 
 
 def wan_license_refusal(model):
-    """'model_license' when Wan mode forbids this picture model (None or an edit means Qwen-Image), else None."""
-    from ..video_model import allow_noncommercial, wan_mode
-    if not wan_mode() or model == image_model.MOSS:
+    """'model_license' when an open-model mode forbids this picture model (None or an edit means Qwen-Image)."""
+    from ..video_model import allow_noncommercial, open_mode
+    if not open_mode() or model == image_model.MOSS:
         return None
     if model == image_model.H3 or not allow_noncommercial():
         return 'model_license'

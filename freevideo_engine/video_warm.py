@@ -139,10 +139,10 @@ class VideoWarmer:
                 or value.get('mode', 'eager') not in MODES):
             raise ValueError('invalid_request')
         level, mode = value.get('level', 'light'), value.get('mode', 'eager')
-        from .video_model import wan_mode
-        if wan_mode():
-            # Wan 2.2 loads per request; nothing of the H3 model is read ahead or preloaded.
-            return skipped('wan22')
+        from .video_model import current, open_mode
+        if open_mode():
+            # An open model loads in its own engine; nothing of the H3 model is read ahead or preloaded.
+            return skipped(current())
         from .resident_process import OWNER
         try:
             if self.busy():

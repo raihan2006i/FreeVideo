@@ -1,0 +1,191 @@
+"""FREEVIDEO_VIDEO_MODEL=ltx23: generation goes to the LTX-2.3 bridge, the H3-only paths are off as in Wan mode, and
+neither H3 nor Wan is reached. H3 and Wan modes stay as they were (tests/wan22).
+
+Run from the repository root, with FreeVideo's own Python (no GPU, model or network needed):
+    python -B -m unittest discover -s tests/ltx23
+"""
+import ast
+import os
+from pathlib import Path
+import unittest
+from unittest import mock
+
+from freevideo_engine import ltx_bridge, ltx_capabilities, ltx_geometry as lg, video_model
+
+LTX = {video_model.ENV: 'ltx23'}
+PACKAGE = Path(ltx_bridge.__file__).parent
+
+
+def environment(values):
+    """os.environ with these values, and without the video-model switches unless given."""
+    clean = {k: v for k, v in os.environ.items() if k not in (video_model.ENV, video_model.NONCOMMERCIAL_ENV)}
+    return mock.patch.dict(os.environ, dict(clean, **values), clear=True)
+
+
+class Switch(unittest.TestCase):
+    def test_values(self):
+        for value, model in (('', 'h3'), ('h3', 'h3'), ('bogus', 'h3'), ('wan22', 'wan22'), ('ltx23', 'ltx23'),
+                             (' LTX23 ', 'ltx23')):
+            with self.subTest(value=value):
+                env = {video_model.ENV: value}
+                self.assertEqual(video_model.current(env), model)
+                self.assertIs(video_model.ltx_mode(env), model == 'ltx23')
+                self.assertIs(video_model.wan_mode(env), model == 'wan22')
+                self.assertIs(video_model.open_mode(env), model != 'h3')
+
+    def test_engine_modules(self):
+        self.assertIsNone(video_model.engine(environ={}))
+        self.assertTrue(video_model.engine(environ=LTX).__name__.endswith('freevideo_engine.ltx_bridge'))
+        self.assertTrue(video_model.engine('capabilities', LTX).__name__.endswith('.ltx_capabilities'))
+        self.assertTrue(video_model.engine('cli', LTX).__name__.endswith('.ltx_generate'))
+        self.assertTrue(video_model.engine(environ={video_model.ENV: 'wan22'}).__name__.endswith('.wan_bridge'))
+
+    def test_noncommercial_message_names_the_mode(self):
+        self.assertIn('LTX-2.3 mode', video_model.noncommercial_blocked('X', LTX))
+        self.assertIn('Wan 2.2 mode', video_model.noncommercial_blocked('X', {video_model.ENV: 'wan22'}))
+        self.assertIsNone(video_model.noncommercial_blocked('X', {}))
+
+
+class LtxMode(unittest.TestCase):
+    def setUp(self):
+        self.env = environment(LTX)
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def test_generate_goes_to_ltx_before_any_h3_or_wan_code(self):
+        from freevideo_engine import comfy_bridge, comfy_environment, wan_bridge
+        with mock.patch.object(ltx_bridge, 'generate', return_value='ltx') as ltx, \
+                mock.patch.object(wan_bridge, 'generate', side_effect=AssertionError('Wan reached')), \
+                mock.patch.object(comfy_environment, 'control_process', side_effect=AssertionError('H3 reached')):
+            self.assertEqual(comfy_bridge.generate('A fox.', 1344, 768, 5, 1, 'out', base_steps=8), 'ltx')
+        self.assertEqual(ltx.call_args.kwargs['prompt'], 'A fox.')
+
+    def test_engine_not_ready_is_a_plain_message(self):
+        from freevideo_engine import comfy_bridge, comfy_environment
+        with mock.patch.object(comfy_environment, 'control_process', return_value=False):
+            with self.assertRaises(ValueError) as caught:
+                comfy_bridge.generate('A fox.', 960, 544, 2, 1, 'out')
+        self.assertIn('not ready', str(caught.exception))
+        self.assertIn('Nothing was generated', str(caught.exception))
+
+    def test_command_line_says_not_ready(self):
+        from freevideo_engine import ltx_generate
+        with mock.patch('sys.stderr'):
+            self.assertEqual(ltx_generate.main(['--prompt', 'x']), 2)
+
+    def test_request_uses_ltx_grid(self):
+        from freevideo_engine.comfy_bridge import validate_request
+        shape = validate_request('A fox.', 1344, 768, 10, 1)
+        self.assertEqual((shape['width'], shape['height'], shape['frames']), (1280, 704, 241))
+        shape = validate_request('A fox.', 544, 960, 5, 1)
+        self.assertEqual((shape['width'], shape['height'], shape['frames']), (544, 960, 121))
+        self.assertEqual(ltx_bridge.adjustment_note(shape), '')  # 120 frames snap to 121: no note
+        self.assertEqual(validate_request('A fox.', 960, 544, 2, 1)['frames'], 49)
+
+    def test_h3_preloads_and_compiles_are_off(self):
+        from freevideo_engine import background_compile, continuation, encoder_prewarm, video_warm
+        self.assertEqual(continuation.supported(), (False, 'ltx23'))
+        self.assertEqual(encoder_prewarm.startup_files({'encoder': 'x', 'checkpoint': 'y'}, 'rerun'), [])
+        compile_ = background_compile.BackgroundCompile()
+        self.assertFalse(compile_.start(['never-run'], environment={}, cwd='.', log='x.log', lock='x.lock',
+                                        busy=lambda: False))
+        warmer = video_warm.VideoWarmer(lambda: self.fail('installation read'), busy=lambda: False)
+        self.assertEqual(warmer.warm({}), video_warm.skipped('ltx23'))
+
+    def test_page_settings(self):
+        page = ltx_capabilities.page_settings()
+        self.assertEqual((page['model'], page['label']), ('ltx23', 'LTX-2.3'))
+        self.assertEqual((page['min_seconds'], page['max_seconds']), (1, 10))
+        self.assertTrue(page['audio'])
+        self.assertLessEqual(max(page['presets']) * 1e6, lg.MAX_PIXELS)
+        from freevideo_engine import wan_capabilities
+        self.assertEqual(wan_capabilities.page_settings(), {'model': 'h3'})  # Wan's own answer is not the page's
+
+    def test_capability_grid(self):
+        from freevideo_engine.comfy_capabilities import open_grid
+        grid = open_grid({'aspect': '9:16'})
+        self.assertEqual((grid['status'], grid['video_model']), ('ready', 'ltx23'))
+        self.assertEqual({row['wan_steps'] for row in grid['tiers'].values()}, {8})
+        made = [(s['wan_size']['width'], s['wan_size']['height']) for s in grid['sizes']]
+        self.assertIn((544, 960), made)
+        self.assertEqual(grid['lengths'][-1], dict(seconds=10, frames=241))
+        # The measured 5 s portrait clip took 306 s; the estimate is in that range.
+        at = made.index((544, 960))
+        five = [l['seconds'] for l in grid['lengths']].index(5)
+        self.assertTrue(250 <= grid['tiers']['medium']['estimate_seconds'][at][five] <= 380)
+        self.assertEqual(open_grid({'task': 'r2v'})['video_model'], 'ltx23')
+
+    def test_licences_as_in_wan_mode(self):
+        from freevideo_engine.image_gen import image_model, service
+        rows = [dict(id=image_model.H3, ready=True), dict(id=image_model.QWEN, ready=True),
+                dict(id=image_model.MOSS, ready=True)]
+        shown = service.wan_license_rows(rows)
+        self.assertNotIn(image_model.H3, [r['id'] for r in shown])
+        self.assertEqual(service.wan_license_refusal(image_model.H3), 'model_license')
+        self.assertEqual(image_model.choose(dict(models=shown)), image_model.MOSS)
+
+
+class Refusals(unittest.TestCase):
+    def assertRefused(self, call, words):
+        with self.assertRaises(ValueError) as caught:
+            call()
+        self.assertIn(words, str(caught.exception))
+        self.assertIn('LTX-2.3', str(caught.exception))
+
+    def test_request_options(self):
+        for option, words in (('preview', 'Preview'), ('fast_mode', 'Fastest mode'), ('hide_tail', 'Hide tail'),
+                              ('voice_reference', 'voice reference'), ('first_frame_reference', 'first frame')):
+            with self.subTest(option=option):
+                self.assertRefused(lambda: ltx_bridge.check_request(**{option: 1}), words)
+        self.assertRefused(lambda: ltx_bridge.check_request(continue_from='x.mp4'), 'Continuing a video')
+        ltx_bridge.check_request()
+
+    def test_media(self):
+        self.assertEqual(ltx_bridge.check_media({'first': 'a.png'}), 'a.png')
+        for key, words in (('last', 'last frame'), ('middle', 'keyframes'), ('references', 'reference'),
+                           ('audio', 'audio')):
+            with self.subTest(key=key):
+                self.assertRefused(lambda: ltx_bridge.check_media({key: ['x']}), words)
+
+    def test_steps(self):
+        self.assertEqual(lg.steps_for('high'), 8)
+        with self.assertRaises(ValueError):
+            lg.steps_for(steps=30)
+
+    def test_agent_plan(self):
+        spec = dict(kind='generate', width=1344, height=768, seconds=10, quality='medium', base_steps=8,
+                    two_pass=True, refine_steps=3, upscale=2)
+        result = ltx_bridge.agent_plan(dict(warnings=['Longer than 15 s is experimental']), spec)
+        self.assertEqual(result['geometry']['video_model'], 'ltx23')
+        self.assertEqual((result['geometry']['width'], result['geometry']['frames']), (1280, 241))
+        self.assertEqual(result['sampling']['total_steps'], 8)
+        self.assertFalse(any('silent' in w for w in result['warnings']))  # LTX makes sound
+        self.assertEqual(ltx_bridge.agent_problems(dict(spec, media={'first': {'file': 'a.png'}})), [])
+        self.assertEqual([p['path'] for p in ltx_bridge.agent_problems(dict(spec, media={'last': {'file': 'b'}}))],
+                         ['/media/last'])
+
+
+class NoH3Weights(unittest.TestCase):
+    """The LTX modules use only reviewed FreeVideo modules, none of which reads an H3 / VDN file."""
+    ALLOWED = {'agent.schema', 'comfy_bridge', 'comfy_continuation', 'comfy_environment', 'ltx_bridge',
+               'ltx_geometry', 'video_model', 'wan_capabilities'}
+    MODULES = ('ltx_bridge.py', 'ltx_generate.py', 'ltx_geometry.py', 'ltx_capabilities.py')
+
+    def test_imports(self):
+        for name in self.MODULES:
+            with self.subTest(module=name):
+                found = set()
+                for node in ast.walk(ast.parse((PACKAGE / name).read_text(encoding='utf-8'))):
+                    if isinstance(node, ast.ImportFrom) and node.level == 1:
+                        found.update([node.module] if node.module else [a.name for a in node.names])
+                self.assertEqual(found - self.ALLOWED, set())
+
+    def test_comfy_bridge_names_borrowed(self):
+        tree = ast.parse((PACKAGE / 'ltx_bridge.py').read_text(encoding='utf-8'))
+        borrowed = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+                    and node.module == 'comfy_bridge' for alias in node.names}
+        self.assertLessEqual(borrowed, {'request_level', 'upscale_frames'})
+
+
+if __name__ == '__main__':
+    unittest.main()

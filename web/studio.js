@@ -58,7 +58,7 @@ import { requestText, shownRewrite } from './prompt_sections.js';
 import { createRequestAssets, enabledLoras, referenceFiles } from './request_assets.js';
 import { promptDraftTrouble, rememberPromptDraft, restorePromptDraft, savePromptDraft, trackPromptDraft, watchPromptDraftTrouble } from './prompt_draft.js';
 import { canvasDimensions, imageSizeSelection } from './studio_size.js';
-import { MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN } from './video_engine.js';
+import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN } from './video_engine.js';
 import { createCapabilityView, capabilityContext, setupNote } from './capability_view.js';
 import { createOtherUsageNotice } from './other_usage.js';
 import { openEditorView } from './editor_loader.js';
@@ -3904,7 +3904,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
         if (parts) levelUse.dataset.tone = 'warning'; else delete levelUse.dataset.tone;
         // Wan 2.2 mode: the level's own words, then the steps Wan runs for it (/freevideo/video-model's levels).
         const wanSteps = WAN && tier ? (tier.wanSteps || VIDEO_ENGINE.levels?.[String(tier.name).toLowerCase()]) : 0;
-        const said = wanSteps ? t(...(LEVEL_WORDS[tier.name] || ['', ''])) + ' · ' + t('{steps} steps with Wan 2.2', 'Wan 2.2 {steps} 步', { steps: wanSteps })
+        const said = wanSteps ? t(...(LEVEL_WORDS[tier.name] || ['', ''])) + ' · ' + t('{steps} steps with {model}', '{model} {steps} 步', { steps: wanSteps, model: ENGINE_LABEL })
             : parts ? fastPartsWords() : tier?.fast && fastParts() ? '' : tier?.fast && fastPack.needs() ? fastPack.needs() : tier?.name === 'Light' && effort.levels().some(level => level.fast) ? t('Quick, for trying ideas', '速度较快，适合试效果') : tier ? t(...(LEVEL_WORDS[tier.name] || ['', ''])) : t('Custom steps', '自定义步数');
         if (levelUse.textContent !== said) levelUse.textContent = said;
     };

@@ -3,6 +3,8 @@
 // told apart by the learned upscale factor (Medium starts from a larger first pass); High and Max
 // sample 16 and 20 steps once, both with the guarded step cache. `upscale` is 2 for every single-pass level.
 const frozen = rows => Object.freeze(rows.map(row => Object.freeze({...row})));
+// The open models' names, by the capability grid's video_model (freevideo_engine/video_model.LABELS).
+const OPEN_MODEL_LABELS = Object.freeze({wan22: 'Wan 2.2', ltx23: 'LTX-2.3'});
 // Steps as words: "8 steps", "1 step", "8 + 3 steps" (the second pass's steps after the plus). One sentence each, so a
 // language whose nouns change with the number writes plural forms for them.
 export const stepsWords = (t, steps, twoPass = false, refine = 3) => twoPass
@@ -94,8 +96,8 @@ export function effortsFrom(grid) {
     const levels = frozen(base.map(tier => {
         const row = tiers[tier.name.toLowerCase()];
         if (!row || !Number.isInteger(row.steps) || typeof row.two_pass !== 'boolean') return tier;
-        // Wan 2.2 mode keeps each level's plan (the bridge knows the level by it) and says the steps Wan runs.
-        const wan = Number.isInteger(row.wan_steps) ? {wanSteps: row.wan_steps} : {};
+        // Open-model modes keep each level's plan (the bridge knows the level by it) and say the steps the model runs.
+        const wan = Number.isInteger(row.wan_steps) ? {wanSteps: row.wan_steps, wanModel: OPEN_MODEL_LABELS[grid.video_model] || 'Wan 2.2'} : {};
         return {...tier, ...wan, steps: row.steps, twoPass: row.two_pass,
             stepCache: 'step_cache' in row ? stepCacheOf(row.step_cache) : tier.stepCache,
             upscale: !row.two_pass ? 2 : 'upscale' in row ? upscaleOf(row.upscale) : tier.upscale};
@@ -176,7 +178,7 @@ export function createSamplingEffort(t, {onChange, onPreview = () => {}, levels 
     const knob = el('span', 'fv-effort-knob'); track.append(knob); rail.append(track);
     knob.addEventListener('animationend', () => knob.classList.remove('fv-effort-pop'));
     const names = el('div', 'fv-effort-names');
-    const nameUse = tier => tier.wanSteps ? t('{steps} steps with Wan 2.2', 'Wan 2.2 {steps} 步', { steps: tier.wanSteps })
+    const nameUse = tier => tier.wanSteps ? t('{steps} steps with {model}', '{model} {steps} 步', { steps: tier.wanSteps, model: tier.wanModel })
         : tier.fast ? fastUse || t(...FAST_OPTION_TEXT) : tier.twoPass
         ? (tier.upscale < 2 ? t('{steps} + 3 steps from a larger first pass: more detail', '两遍 {steps} + 3 步，一采更大、细节更多', { steps: tier.steps })
             : efforts.some(level => level.fast) ? t('{steps} + 3 steps in two passes: quick', '两遍 {steps} + 3 步，速度较快', { steps: tier.steps })

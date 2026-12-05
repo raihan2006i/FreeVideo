@@ -60,10 +60,10 @@ def main():
         from .calibration import main as calibrate
         return calibrate(sys.argv[2:])
     if len(sys.argv) > 1 and sys.argv[1] == 'generate':
-        from .video_model import wan_mode
-        if wan_mode():
-            from .wan_generate import main as wan_generate
-            raise SystemExit(wan_generate(sys.argv[2:]))
+        from .video_model import engine
+        open_cli = engine('cli')
+        if open_cli is not None:
+            raise SystemExit(open_cli.main(sys.argv[2:]))
     parser = argparse.ArgumentParser(prog='freevideo', description='VDN Engine: video and audio with bounded memory')
     sub = parser.add_subparsers(dest='command', required=True)
     plan = sub.add_parser('plan', help='Show a resource policy without loading models')

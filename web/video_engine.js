@@ -1,10 +1,11 @@
 // Which video model this FreeVideo runs (freevideo_engine/video_model.py, FREEVIDEO_VIDEO_MODEL), read once before the
 // Create panel is built. In MiniMax H3 mode (the default, or when the answer cannot be read) every value is the page's
-// own, so the panel is exactly as it was. In Wan 2.2 mode the size menu ends at Wan's 0.86 MP (1280 x 704 at 16:9), the
-// length runs from 1 to 5 s and the H3-only sampling controls are hidden (freevideo_engine/wan_capabilities.py).
+// own, so the panel is exactly as it was. In an open-model mode (Wan 2.2 or LTX-2.3) the size menu and lengths are the
+// model's own and the H3-only controls are hidden (freevideo_engine/wan_capabilities.py, ltx_capabilities.py).
 import { api } from '../../scripts/api.js';
 
 const H3 = Object.freeze({model: 'h3'});
+const OPEN_MODELS = ['wan22', 'ltx23'];
 
 async function read() {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 4000);
@@ -12,13 +13,17 @@ async function read() {
         const response = await api.fetchApi('/freevideo/video-model', {cache: 'no-store', signal: stop.signal});
         if (!response.ok) return H3;
         const value = await response.json();
-        return value?.model === 'wan22' && Array.isArray(value.presets) && value.presets.length ? Object.freeze(value) : H3;
+        return OPEN_MODELS.includes(value?.model) && Array.isArray(value.presets) && value.presets.length ? Object.freeze(value) : H3;
     } catch { return H3; }
     finally { clearTimeout(timer); }
 }
 
 export const VIDEO_ENGINE = await read();
-export const WAN = VIDEO_ENGINE.model === 'wan22';
+// True in either open-model mode (Wan 2.2 or LTX-2.3): the H3-only controls are hidden. The name is kept from the Wan
+// port so the panel's branches stay as they were; ENGINE_LABEL names the model in the panel's words.
+export const WAN = OPEN_MODELS.includes(VIDEO_ENGINE.model);
+export const LTX = VIDEO_ENGINE.model === 'ltx23';
+export const ENGINE_LABEL = WAN ? String(VIDEO_ENGINE.label || 'Wan 2.2') : 'MiniMax H3';
 // The size menu, in megapixels, and the size marked as recommended.
 export const SIZE_PRESETS = Object.freeze(WAN ? VIDEO_ENGINE.presets.map(Number) : [.5, .75, .98, 1.5, 2]);
 export const RECOMMENDED_PIXELS = WAN ? Number(VIDEO_ENGINE.recommended) : .98;

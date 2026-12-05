@@ -94,19 +94,20 @@ def mac_fast_grid():
                 fast_mode=_fast_mode_listing(machine))
 
 
-def wan_grid(query):
-    """The capability answer in Wan 2.2 mode (wan_capabilities): Wan's sizes, lengths and levels."""
-    from . import wan_capabilities
+def open_grid(query):
+    """The capability answer in an open-model mode (wan_capabilities / ltx_capabilities): its sizes, lengths, levels."""
+    from .video_model import current, engine
     try:
+        open_capabilities = engine('capabilities')
         size = (int(query['width']), int(query['height'])) if 'width' in query and 'height' in query else None
         try:
             machine = _machine_context()
         except Exception:
             machine = None
-        return wan_capabilities.build(machine, aspect=query.get('aspect', '16:9'), size=size,
-                                      task=query.get('task', 't2va'))
+        return open_capabilities.build(machine, aspect=query.get('aspect', '16:9'), size=size,
+                                       task=query.get('task', 't2va'))
     except Exception as error:
-        return dict(UNAVAILABLE, video_model='wan22', reason=str(error)[:200])
+        return dict(UNAVAILABLE, video_model=current(), reason=str(error)[:200])
 
 
 def _apple_silicon():
@@ -485,16 +486,18 @@ def register():
     @server.routes.get('/freevideo/video-model')
     async def video_model(request):
         # Which video model the page is for, read once before the Create panel is built (web/video_engine.js).
-        from .wan_capabilities import page_settings
-        return web.json_response(page_settings(), headers={'Cache-Control': 'no-store'})
+        from .video_model import engine
+        open_capabilities = engine('capabilities')
+        settings = open_capabilities.page_settings() if open_capabilities is not None else dict(model='h3')
+        return web.json_response(settings, headers={'Cache-Control': 'no-store'})
 
     @server.routes.get('/freevideo/capabilities')
     async def capabilities(request):
         if mac:
             return web.json_response(await asyncio.to_thread(mac_fast_grid), headers={'Cache-Control': 'no-store'})
-        from .video_model import wan_mode
-        if wan_mode():
-            return web.json_response(await asyncio.to_thread(wan_grid, request.query), headers={'Cache-Control': 'no-store'})
+        from .video_model import open_mode
+        if open_mode():
+            return web.json_response(await asyncio.to_thread(open_grid, request.query), headers={'Cache-Control': 'no-store'})
         try:
             key = _query(request.query)
         except (ValueError, TypeError, OverflowError, RecursionError) as error:

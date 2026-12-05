@@ -22,6 +22,9 @@ from .wan_generate import failure_message, wan_model, wan_python, worker_command
 
 # What each H3-only request option is called on the page; refused, never silently dropped.
 NOT_AVAILABLE = 'is not available with Wan 2.2.'
+# The agent API's answer to a video longer than one block (agent/jobs.continuation_unavailable).
+LONG_VIDEO_MESSAGE = 'Wan 2.2 makes one video of at most 5 seconds and cannot continue it into a longer one.'
+LONG_VIDEO_NEXT = 'Ask for 5 seconds or less, or make several videos and join them in the editor.'
 
 
 def _refuse(what):

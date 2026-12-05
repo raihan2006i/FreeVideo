@@ -56,9 +56,9 @@ def warm_target(report):
 def startup_files(machine, habit):
     """Files the first request after an engine start reads first: a rerun reads the video model blocks,
     any other habit, or none yet, starts with the text encoder."""
-    from .video_model import wan_mode
-    if wan_mode():
-        return []  # Wan 2.2 mode reads no H3 encoder or video model file.
+    from .video_model import open_mode
+    if open_mode():
+        return []  # Open-model modes read no H3 encoder or video model file.
     if habit == 'rerun':
         files = sorted(item for item in Path(machine['checkpoint']).rglob('*') if item.is_file())
         if files:

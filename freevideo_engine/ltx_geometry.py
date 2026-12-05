@@ -1,0 +1,88 @@
+"""LTX-2.3 canvas rules: 24 fps, 8n+1 frames, sides in multiples of 32.
+
+Kept apart from geometry.py (MiniMax H3's grid) and wan_geometry.py (Wan 2.2's) so neither changes.
+
+The limits here are where FreeVideo has measured LTX-2.3 Distilled on a 12 GB card with 40 GB of RAM
+(ltx_proof.py): 960 x 544 for 2 s and 544 x 960 for 5 s ran comfortably. The largest size and longest length
+are provisional until the engine is measured at them (port plan, phase 2).
+"""
+FPS = 24
+FRAME_STEP = 8                     # the VAE compresses time 8x: valid counts are 8n+1
+MIN_FRAMES, MAX_FRAMES = 25, 241   # 1.04 s .. 10.04 s
+SIDE_STEP = 32                     # the VAE compresses space 32x
+MIN_SIDE = 256
+MAX_PIXELS = 1280 * 704            # 0.86 MP, the same ceiling as Wan mode until larger sizes are measured
+DEFAULT_WIDTH, DEFAULT_HEIGHT = 1280, 704
+
+# The distilled model has one schedule: 8 steps with no guidance pass (diffusers DISTILLED_SIGMA_VALUES). Every
+# FreeVideo quality name runs it until a slower, more detailed recipe is measured.
+DISTILLED_STEPS = 8
+LEVELS = {'light': DISTILLED_STEPS, 'medium': DISTILLED_STEPS, 'high': DISTILLED_STEPS, 'max': DISTILLED_STEPS}
+DEFAULT_LEVEL = 'medium'
+
+
+class LtxGeometryError(ValueError):
+    """A plain-language reason the requested canvas cannot be made with LTX-2.3."""
+
+
+def frames_for(seconds=None, frames=None):
+    """Nearest valid frame count, clamped to what LTX-2.3 makes here."""
+    if frames is None:
+        if seconds is None:
+            return MAX_FRAMES
+        if not seconds > 0:
+            raise LtxGeometryError('Video length must be more than 0 seconds.')
+        frames = round(float(seconds) * FPS)
+    frames = int(frames)
+    snapped = (frames - 1 + FRAME_STEP // 2) // FRAME_STEP * FRAME_STEP + 1
+    return max(MIN_FRAMES, min(MAX_FRAMES, snapped))
+
+
+def side(value):
+    return max(MIN_SIDE, (int(value) + SIDE_STEP // 2) // SIDE_STEP * SIDE_STEP)
+
+
+def fit(width, height):
+    """The largest LTX size (sides in multiples of 32, at most MAX_PIXELS) with the shape of width x height.
+    A size that already fits is only snapped to the grid."""
+    w, h = side(width), side(height)
+    if w * h <= MAX_PIXELS:
+        return w, h
+    ratio = float(width) / float(height)
+    native = DEFAULT_WIDTH / DEFAULT_HEIGHT
+    if abs(ratio / native - 1) <= .06:
+        return DEFAULT_WIDTH, DEFAULT_HEIGHT
+    if abs(native * ratio - 1) <= .06:
+        return DEFAULT_HEIGHT, DEFAULT_WIDTH
+    if abs(ratio - 1) < 1e-6:
+        edge = int(MAX_PIXELS ** .5) // SIDE_STEP * SIDE_STEP
+        return edge, edge
+    w = max(MIN_SIDE, int(round((MAX_PIXELS * ratio) ** .5 / SIDE_STEP)) * SIDE_STEP)
+    h = max(MIN_SIDE, int(round((MAX_PIXELS / ratio) ** .5 / SIDE_STEP)) * SIDE_STEP)
+    while w * h > MAX_PIXELS:
+        # Shrink the side that keeps the shape closest to the request.
+        if abs((w - SIDE_STEP) / h - ratio) <= abs(w / (h - SIDE_STEP) - ratio):
+            w -= SIDE_STEP
+        else:
+            h -= SIDE_STEP
+    return w, h
+
+
+def geometry(width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT, frames=None, seconds=None):
+    """Snap a request onto LTX's grid and say what will actually be made (`adjusted`, `requested`)."""
+    w, h = fit(width, height)
+    count = frames_for(seconds, frames)
+    requested = frames if frames is not None else (round(float(seconds) * FPS) if seconds is not None else count)
+    return dict(width=w, height=h, frames=count, fps=FPS, seconds=count / FPS,
+                requested=dict(width=int(width), height=int(height), frames=int(requested)),
+                adjusted=(w, h, count) != (int(width), int(height), int(requested)))
+
+
+def steps_for(level=None, steps=None):
+    """The distilled schedule's step count. Other counts are refused: the model is trained for these 8."""
+    if steps is not None and int(steps) != DISTILLED_STEPS:
+        raise LtxGeometryError('LTX-2.3 Distilled runs %d steps; it cannot run %s.' % (DISTILLED_STEPS, steps))
+    level = level or DEFAULT_LEVEL
+    if level not in LEVELS:
+        raise LtxGeometryError('Unknown LTX-2.3 quality level: %s (use %s).' % (level, ', '.join(LEVELS)))
+    return LEVELS[level]

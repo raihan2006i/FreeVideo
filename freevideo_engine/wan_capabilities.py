@@ -24,8 +24,9 @@ RECOMMENDED = .86   # 1280 x 704 at 16:9, the size Wan 2.2 was trained at
 SECONDS = (1, 2, 3, 4, 5)
 
 
-def sizes_for(aspect='16:9', size=None):
-    """The page's sizes for an aspect (computed as the page does), each with the Wan size it is made at."""
+def sizes_for(aspect='16:9', size=None, *, presets=PRESETS, fit=wg.fit):
+    """The page's sizes for an aspect (computed as the page does), each with the size the model makes it at
+    (`wan_size`, the page's name for it in every open-model mode)."""
     if size is not None:
         rows = [(int(size[0]), int(size[1]))]
         pixels = [rows[0][0] * rows[0][1] / 1024 ** 2]
@@ -38,11 +39,11 @@ def sizes_for(aspect='16:9', size=None):
         except (ValueError, ZeroDivisionError) as error:
             raise ValueError('Use a positive width:height aspect with supported dimensions.') from error
         rows = [(int(round(math.sqrt(p * 1024 ** 2 * ratio) / 32)) * 32, int(round(math.sqrt(p * 1024 ** 2 / ratio) / 32)) * 32)
-                for p in PRESETS]
-        pixels = list(PRESETS)
+                for p in presets]
+        pixels = list(presets)
     result = []
     for (width, height), share in zip(rows, pixels):
-        made = wg.fit(width, height)
+        made = fit(width, height)
         result.append(dict(pixels=share, width=width, height=height, wan_size=dict(width=made[0], height=made[1])))
     return result
 
@@ -53,38 +54,47 @@ def estimate_seconds(width, height, frames, steps):
 
 
 def build(machine=None, *, aspect='16:9', size=None, task='t2va', **_):
+    return grid(machine, aspect=aspect, size=size, task=task, model='wan22', fit=wg.fit, frames_for=wg.frames_for,
+                max_frames=wg.MAX_FRAMES, levels=wg.LEVELS, default_level=wg.DEFAULT_LEVEL, presets=PRESETS,
+                recommended=RECOMMENDED, seconds=SECONDS, estimate=estimate_seconds, basis='wan22_rtx3060_measured')
+
+
+def grid(machine, *, aspect, size, task, model, fit, frames_for, max_frames, levels, default_level, presets,
+         recommended, seconds, estimate, basis):
+    """The capability answer for an open model, from its own grid, levels and time estimate (Wan 2.2, LTX-2.3)."""
     if task not in ('t2va', 'i2va', 't2v', 'i2v'):
         # References, keyframes, audio and video inputs: the bridge refuses them with a message.
-        return dict(UNAVAILABLE, video_model='wan22', reason='wan22_task')
-    sizes = sizes_for(aspect, size)
-    lengths = [dict(seconds=s, frames=wg.frames_for(seconds=s)) for s in SECONDS]
+        return dict(UNAVAILABLE, video_model=model, reason=model + '_task')
+    sizes = sizes_for(aspect, size, presets=presets, fit=fit)
+    lengths = [dict(seconds=s, frames=frames_for(seconds=s)) for s in seconds]
 
     def rows(name, steps):
         # The page sets the node from a level's plan (sampling_effort.js effortsFrom) and the bridge knows the level by
-        # that plan (comfy_bridge.request_level), so each level keeps FreeVideo's own plan; wan_steps is what Wan runs.
+        # that plan (comfy_bridge.request_level), so each level keeps FreeVideo's own plan; wan_steps is what the open
+        # model runs.
         plan = quality_tiers.TIERS[name]
-        times = [[max(1, round(estimate_seconds(s['wan_size']['width'], s['wan_size']['height'], l['frames'], steps))) for l in lengths]
+        times = [[max(1, round(estimate(s['wan_size']['width'], s['wan_size']['height'], l['frames'], steps))) for l in lengths]
                  for s in sizes]
         return dict(steps=plan['steps'], two_pass=plan['two_pass'], step_cache=plan['step_cache'], upscale=plan['upscale'],
                     wan_steps=steps, estimate_seconds=times,
-                    max_seconds=[SECONDS[-1]] * len(sizes), max_frames=[wg.MAX_FRAMES] * len(sizes),
+                    max_seconds=[seconds[-1]] * len(sizes), max_frames=[max_frames] * len(sizes),
                     limit=['panel'] * len(sizes), plan=[[0] * len(lengths) for _ in sizes],
                     slow_by=[[None] * len(lengths) for _ in sizes])
 
-    tiers = {name: rows(name, steps) for name, steps in wg.LEVELS.items()}
+    tiers = {name: rows(name, steps) for name, steps in levels.items()}
     machine = machine or {}
     hardware = machine.get('hardware') or {}
-    default = next((i for i, s in enumerate(sizes) if s['pixels'] == RECOMMENDED), len(sizes) - 1)
-    result = dict(version=1, status='ready', video_model='wan22',
+    default = next((i for i, s in enumerate(sizes) if s['pixels'] == recommended), len(sizes) - 1)
+    result = dict(version=1, status='ready', video_model=model,
                   machine=dict(gpu_name=hardware.get('gpu_name') or machine.get('gpu_name'),
                                vram_gib=(hardware.get('vram_total') or 0) / GiB,
                                ram_gib=(hardware.get('ram_total') or 0) / GiB,
                                system=machine.get('system'), compile_owed=False),
                   aspect=aspect, sizes=sizes, lengths=lengths, tiers=tiers,
                   fast_mode=dict(listed=False, unlisted_reason='engine'),
-                  summary=dict(width=sizes[default]['width'], height=sizes[default]['height'], tier=wg.DEFAULT_LEVEL,
-                               max_seconds=SECONDS[-1], max_frames=wg.MAX_FRAMES),
-                  diagnostics=dict(basis='wan22_rtx3060_measured', model_reports=None, calibration=None,
+                  summary=dict(width=sizes[default]['width'], height=sizes[default]['height'], tier=default_level,
+                               max_seconds=seconds[-1], max_frames=max_frames),
+                  diagnostics=dict(basis=basis, model_reports=None, calibration=None,
                                    idle_basis='default', idle_in_use_gib={}, plan_names={'0': 'normal'}))
     result['revision'] = content_revision(result)
     return result
