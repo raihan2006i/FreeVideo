@@ -212,6 +212,7 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/video_warm.py` | the Create panel's warm-up loads the LTX models; a picture cancels it |
 | `freevideo_engine/gpu_pool.py` | one LTX video uses every card, so no one-video-per-card queue |
 | `freevideo_engine/lora_check.py` | in LTX mode the LoRA check is `ltx_lora`'s (folder and the LTX model's layers) |
+| `freevideo_engine/lora_triggers.py` | in LTX mode, trigger words for LoRAs in the `ltx23` folder |
 | `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice, the LoRA tray |
 | `web/lora_check.js` | the words for a LoRA outside the `ltx23` folder |
 
