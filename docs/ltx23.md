@@ -86,8 +86,12 @@ wear in the card's **Description** box: in LTX mode those words are all the vide
 its @ mention gives the prompt its new description when it is saved. In the media list, a card's picture shows
 **+ First frame** (Use as first frame) instead of a role menu: it adds the card's front view (else another whole view, else the face)
 as the first frame, replacing one already chosen, and the card stays, so its words stay in the prompt. A card picture
-usually has a plain background, so the video starts from that picture. Requests from the Agent and Autopilot with cards
-are still refused.
+usually has a plain background, so the video starts from that picture.
+
+Cards work the same way in a long video (each part's prompt opens with the cards' descriptions; the prompt model that
+writes the part prompts gets the story with the names in it), in **Extend**, and in **Autopilot**, where every shot
+carries its people's descriptions in words, as H3 mode does for a shot with its own first frame. A plain Agent request
+that sends reference pictures itself is still refused.
 
 New characters are made from your own pictures: in LTX mode the dialog shows the upload slots and a voice, and not
 **From a photo** or **Generate with AI**, which need a picture model that takes reference pictures (MiniMax H3 Image is
@@ -190,7 +194,7 @@ New files hold the LTX engine; existing files only branch on the switch.
 - `ltx_resident.py`: the kept worker in ComfyUI's process: idle limit, giving memory back, the warm-up's preload.
 - `ltx_bridge.py`: the Create panel's and the agent API's generate call in LTX mode, refusals, the agent plan.
 - `ltx_generate.py`: the command line, the worker request and the run report.
-- `ltx_capabilities.py`: the sizes, lengths and time estimates the page shows, and the licence notice.
+- `ltx_capabilities.py`: the sizes, lengths and time estimates the page shows (a request with cards has text-to-video's), and the licence notice.
 - `ltx_devices.py`: which second card to use. `ltx_prompt.py`: FreeVideo's sectioned prompt as one description.
 - `ltx_provision.py`: download, the 4-bit text encoder copy, `machine.json`.
 - `ltx_lora.py`: which LoRAs fit (folder and header check) and applying them as hooks in the worker.
@@ -231,8 +235,10 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/gpu_pool.py` | one LTX video uses every card, so no one-video-per-card queue |
 | `freevideo_engine/lora_check.py` | in LTX mode the LoRA check is `ltx_lora`'s (folder and the LTX model's layers) |
 | `freevideo_engine/comfy_media.py` | in LTX mode a reference keeps its card mark, so card pictures are known |
+| `freevideo_engine/chain_runner.py` | a long video's part prompts are written without the card definitions, which then head every part (`ltx_cast.without_cards`) |
+| `freevideo_engine/agent/productions.py` | Autopilot carries a shot's cards in words only (`ltx_cast.autopilot_shot`) |
 | `freevideo_engine/lora_triggers.py` | in LTX mode, trigger words for LoRAs in the `ltx23` folder |
-| `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice, the LoRA tray, cards and @ |
+| `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice, the LoRA tray, cards and @, and lengths over 10 s (made in parts) |
 | `web/cast_library.js` | in LTX mode a character's pictures are uploaded (no picture makers) and a card has a description box |
 | `web/lora_check.js` | the words for a LoRA outside the `ltx23` folder |
 

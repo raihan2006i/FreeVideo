@@ -1388,7 +1388,8 @@ class Productions:
     def _carry(self, play, shot, cards, item, *, continues):
         """The cast a shot carries: each person's sheet and face close-up on every device (one picture a person when
         a continuing shot has several people). Plan previews and submissions both come here, so they agree."""
-        return drama.cast_references(play, shot, cards, continues=continues)
+        from ..ltx_cast import autopilot_shot  # LTX-2.3 mode: the cast in words only
+        return drama.cast_references(play, autopilot_shot(shot), cards, continues=continues)
 
     def _current(self, play):
         """Cards as they are now; a card deleted since the film started is None (the shot uses text)."""

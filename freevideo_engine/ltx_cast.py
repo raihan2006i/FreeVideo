@@ -95,3 +95,33 @@ def references(rows):
 
 NOTE = ('LTX-2.3 used the cards\' names and descriptions. Their pictures and voices are not used: to start from a '
         'card\'s picture, choose "Use as first frame".')
+
+
+def without_cards(value):
+    """(value, restore) for the prompt model that writes a long video's part prompts (chain_runner).
+
+    In LTX-2.3 mode the card definitions are kept from it: it would take a card's description for the scene's shared
+    words and drop the name. It gets the story with each <Subject N> written as the name, and restore(texts) puts the
+    definitions back at the head of every part, where ltx_prompt.flatten reads them as for a single video. In any other
+    mode, or for a prompt without cards, value is unchanged and restore returns the texts as they are."""
+    from .video_model import ltx_mode
+    text = value.get('text') if isinstance(value, dict) else None
+    head, rest = split(text) if ltx_mode() and isinstance(text, str) else ('', '')
+    names = definitions(head)[0] if head else {}
+    if not names or not rest:
+        return value, lambda texts: texts
+    body = TAG.sub(lambda match: names.get(int(match.group(1)), match.group(0)), rest)
+    return dict(value, text=body), lambda texts: None if texts is None else [
+        head + '\n\n' + text if isinstance(text, str) else text for text in texts]
+
+
+def autopilot_shot(shot):
+    """The shot Autopilot gives drama.cast_references: in LTX-2.3 mode its cast is carried in words only.
+
+    LTX-2.3 takes no reference pictures or voices, so each carded person is written into the prompt from the card's
+    description, as MiniMax H3 mode does for a shot that has its own first frame (cast_references' first-frame
+    branch). A copy marked that way is returned; in any other mode the shot itself."""
+    from .video_model import ltx_mode
+    if not ltx_mode() or not isinstance(shot, dict):
+        return shot
+    return dict(shot, first=True if shot.get('first') is None else shot['first'], references=None)

@@ -256,6 +256,51 @@ class Cards(unittest.TestCase):
         Refusals.assertRefused(self, lambda: ltx_bridge.check_media({'references': cards + [dict(kind='image', path='x.png')]}),
                            'reference')
 
+    def test_long_video_parts_keep_cards(self):
+        from freevideo_engine.ltx_cast import without_cards
+        value = dict(text='subject_definitions: <Subject 1> is Sam: a man in a navy blazer. <Picture 1> shows its '
+                          'appearance.\n\n<Subject 1> walks along a beach. <Subject 1> smiles.', seconds=[9., 5.])
+        with environment({video_model.ENV: 'ltx23'}):
+            story, restore = without_cards(value)
+            self.assertEqual(story['text'], 'Sam walks along a beach. Sam smiles.')
+            self.assertEqual(story['seconds'], [9., 5.])
+            parts = restore(['Sam walks along a beach.', 'Continuing from the previous moment. Sam smiles.'])
+            from freevideo_engine.ltx_prompt import flatten
+            self.assertEqual([flatten(part) for part in parts],
+                             ['Sam: a man in a navy blazer. Sam walks along a beach.',
+                              'Sam: a man in a navy blazer. Continuing from the previous moment. Sam smiles.'])
+            self.assertIsNone(restore(None))
+            plain = dict(text='A fox in snow.', seconds=[9., 5.])
+            self.assertIs(without_cards(plain)[0], plain)
+        with environment({}):  # H3 mode: the prompt model gets the prompt as before
+            self.assertIs(without_cards(value)[0], value)
+            self.assertEqual(without_cards(value)[1](['a']), ['a'])
+
+    def test_autopilot_carries_cards_in_words(self):
+        from freevideo_engine.agent import drama
+        from freevideo_engine.ltx_cast import autopilot_shot
+        from freevideo_engine.ltx_prompt import flatten
+        play = {'characters': {'sam': {'name': 'Sam', 'card': 'c1'}}}
+        shot = {'cast': ['sam'], 'lines': []}
+        cards = {'c1': dict(id='c1', revision=1, description='a man in a navy blazer', voice=None,
+                            images=[dict(label='front', media=dict(file='a.png'))])}
+        text = 'integrated_multimodal_description: [Shot 1] Sam walks.\n\noverall_soundscape: Waves.'
+        with environment({video_model.ENV: 'ltx23'}):
+            resolved = drama.cast_references(play, autopilot_shot(shot), cards)
+            self.assertEqual(resolved['references'], [])
+            self.assertEqual(flatten(drama.with_cast(text, resolved)),
+                             'Sam: a man in a navy blazer. Sam walks. Sound: Waves.')
+            self.assertNotIn('first', shot)  # the shot itself is not changed
+        with environment({}):  # H3 mode: the card's picture is a reference, as before
+            self.assertIs(autopilot_shot(shot), shot)
+            self.assertEqual(drama.cast_references(play, shot, cards)['references'][0]['file'], 'a.png')
+
+    def test_card_requests_have_text_lengths(self):
+        with environment({video_model.ENV: 'ltx23'}):
+            cards, text = (ltx_capabilities.build(task=task, size=(960, 544)) for task in ('ref2va', 't2va'))
+            self.assertEqual(cards['status'], 'ready')
+            self.assertEqual(cards['tiers'], text['tiers'])
+
     def test_export_keeps_card_marks(self):
         import tempfile
         from freevideo_engine.comfy_media import export

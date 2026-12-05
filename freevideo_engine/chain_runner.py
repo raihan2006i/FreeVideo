@@ -29,12 +29,14 @@ def _ordered_texts(record, value):
     """Part texts when the description could not be split: its sentences in order, with the LoRA trigger
     words every part carries, or None for a description without sentences."""
     from .lora_triggers import apply_chain_triggers
+    from .ltx_cast import without_cards
     from .prompt_vlm.rules import order_split
     if not isinstance(value['text'], str):
         return None
+    value, restore = without_cards(value)  # LTX-2.3 mode: the card definitions head every part
     try:
         probe = dict(snapshot=deepcopy(record['snapshot']), node=record['node'],
-                     blocks=[dict(inputs=dict(text=text)) for text in order_split(value)])
+                     blocks=[dict(inputs=dict(text=text)) for text in restore(order_split(value))])
         apply_chain_triggers(probe)
     except Exception:
         return None
@@ -1130,7 +1132,10 @@ class ChainRunner:
         parts, reason = None, 'unavailable'
         if split is not None:
             try:
-                parts, reason = split(value, cancelled)
+                from .ltx_cast import without_cards
+                story, restore = without_cards(value)  # LTX-2.3 mode: the card definitions head every part
+                parts, reason = split(story, cancelled)
+                parts = restore(parts)
             except Exception:
                 logging.exception('[FreeVideo] Splitting the description failed')
                 parts, reason = None, 'failed'

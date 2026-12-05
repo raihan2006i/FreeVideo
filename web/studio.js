@@ -58,7 +58,7 @@ import { requestText, shownRewrite } from './prompt_sections.js';
 import { createRequestAssets, enabledLoras, referenceFiles } from './request_assets.js';
 import { promptDraftTrouble, rememberPromptDraft, restorePromptDraft, savePromptDraft, trackPromptDraft, watchPromptDraftTrouble } from './prompt_draft.js';
 import { canvasDimensions, imageSizeSelection } from './studio_size.js';
-import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE, LORAS, ltxLora, CARDS } from './video_engine.js';
+import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE, LORAS, ltxLora, CARDS, LTX } from './video_engine.js';
 import { createCapabilityView, capabilityContext, setupNote } from './capability_view.js';
 import { createOtherUsageNotice } from './other_usage.js';
 import { openEditorView } from './editor_loader.js';
@@ -3863,7 +3863,8 @@ export function openStudio(node, {extendFrom = null} = {}) {
     // at the longest this computer makes (what one run holds, the planner's figure, times the 8 parts a video may
     // have; 60 s until that is known); a typed length beyond either becomes that end. Its hover card says when the
     // length is made in parts.
-    const longest = () => { if (WAN) return MAX_SECONDS; try { const one = lengthControl?.absent ? null : lengthControl?.options().singleLimit; return one > 0 ? Math.max(5, Math.floor(one) * 8) : 60; } catch { return 60; } };
+    // Wan 2.2 makes one block; LTX-2.3 makes a longer video in parts, as H3 does (continuation.supported).
+    const longest = () => { if (WAN && !LTX) return MAX_SECONDS; try { const one = lengthControl?.absent ? null : lengthControl?.options().singleLimit; return one > 0 ? Math.max(5, Math.floor(one) * 8) : 60; } catch { return 60; } };
     // A locked length says what decides it: the audio used as is (the old field's lock shows that) or a connected node.
     // The line that says a typed length was brought to the shortest or longest sits with the console's other lines.
     const durationNote = fieldNote(seconds, {t, place: () => lengthWhy.isConnected ? lengthWhy : null, className: 'fv-length-why'});
@@ -3894,7 +3895,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
         samplingSettings.hidden = true; fastPack.element.hidden = true;
         // A workflow saved for H3 (1344 x 768, 10 s) opens at Wan's recommended size and longest length.
         if (Number(mp.value) > PIXELS_MAX) choosePixels(RECOMMENDED_PIXELS);
-        if (!seconds.disabled && Number(seconds.value) > MAX_SECONDS) { seconds.value = String(MAX_SECONDS); set(node, 'seconds', MAX_SECONDS); }
+        if (!LTX && !seconds.disabled && Number(seconds.value) > MAX_SECONDS) { seconds.value = String(MAX_SECONDS); set(node, 'seconds', MAX_SECONDS); }
     }
     // The panel widens for the level names when they need more room than its own width (sampling_effort.js fitNames).
     effort.growInto(qualityChip.pop, () => qualityChip.place());

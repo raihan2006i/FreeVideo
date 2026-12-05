@@ -30,6 +30,9 @@ def estimate_seconds(width, height, frames, steps):
 
 
 def build(machine=None, *, aspect='16:9', size=None, task='t2va', **_):
+    # A request with cards is a reference request to the Create panel (task ref2va); LTX-2.3 makes it from the cards'
+    # words alone (ltx_cast), so its lengths are those of text to video. Other references are refused when it runs.
+    task = 't2va' if task == 'ref2va' else task
     return grid(machine, aspect=aspect, size=size, task=task, model='ltx23', fit=lg.fit, frames_for=lg.frames_for,
                 max_frames=lg.MAX_FRAMES, levels=lg.LEVELS, default_level=lg.DEFAULT_LEVEL, presets=PRESETS,
                 recommended=RECOMMENDED, seconds=SECONDS, estimate=estimate_seconds, basis='ltx23_rtx3060_measured')
