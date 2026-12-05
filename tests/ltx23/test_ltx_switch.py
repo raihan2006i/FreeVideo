@@ -60,18 +60,38 @@ class LtxMode(unittest.TestCase):
             self.assertEqual(comfy_bridge.generate('A fox.', 1344, 768, 5, 1, 'out', base_steps=8), 'ltx')
         self.assertEqual(ltx.call_args.kwargs['prompt'], 'A fox.')
 
-    def test_engine_not_ready_is_a_plain_message(self):
-        from freevideo_engine import comfy_bridge, comfy_environment
-        with mock.patch.object(comfy_environment, 'control_process', return_value=False):
-            with self.assertRaises(ValueError) as caught:
-                comfy_bridge.generate('A fox.', 960, 544, 2, 1, 'out')
-        self.assertIn('not ready', str(caught.exception))
-        self.assertIn('Nothing was generated', str(caught.exception))
-
-    def test_command_line_says_not_ready(self):
+    def test_missing_model_is_a_plain_message_before_any_run(self):
         from freevideo_engine import ltx_generate
-        with mock.patch('sys.stderr'):
-            self.assertEqual(ltx_generate.main(['--prompt', 'x']), 2)
+        with self.assertRaises(ltx_generate.LtxSetupError) as caught:
+            ltx_generate.ltx_model(None, {})
+        self.assertIn('LTX-2.3 model folder', str(caught.exception))
+        with self.assertRaises(ltx_generate.LtxSetupError) as caught:
+            ltx_generate.ltx_model(None, {ltx_generate.LTX_MODEL_ENV: str(PACKAGE / 'nowhere')})
+        self.assertIn('missing or incomplete', str(caught.exception))
+
+    def test_command_line_refuses_h3_options_and_step_counts(self):
+        from freevideo_engine import ltx_generate
+        for argument, words in (('--preview', 'Preview'), ('--steps=30', 'runs 8 steps'),
+                                ('--continue-from=x.mp4', 'Continuing')):
+            with self.subTest(argument=argument):
+                with self.assertRaises(ValueError) as caught:
+                    ltx_generate.main(['--prompt-file', 'p.txt', '--out', 'o.mp4', argument])
+                self.assertIn(words, str(caught.exception))
+
+    def test_worker_request(self):
+        from freevideo_engine import ltx_generate
+        shape = lg.geometry(544, 960, seconds=5)
+        request = ltx_generate.worker_request('A fox.', shape, 8, 3, 'o.mp4', 'o.engine.json', 'm', image='a.png')
+        self.assertEqual((request['frames'], request['steps'], request['audio'], request['image']),
+                         (121, 8, 'generated', 'a.png'))
+        from freevideo_engine import ltx_worker
+        ltx_worker.validate(request)
+        for change, words in ((dict(steps=30), '8 steps'), (dict(frames=120), '8n+1'), (dict(width=1000), '32'),
+                              (dict(audio='silent'), 'Audio')):
+            with self.subTest(change=change):
+                with self.assertRaises(ltx_worker.LtxUnsupported) as caught:
+                    ltx_worker.validate(dict(request, **change))
+                self.assertIn(words, str(caught.exception))
 
     def test_request_uses_ltx_grid(self):
         from freevideo_engine.comfy_bridge import validate_request
@@ -165,11 +185,53 @@ class Refusals(unittest.TestCase):
                          ['/media/last'])
 
 
+class Prompt(unittest.TestCase):
+    def test_sound_sections_are_kept(self):
+        from freevideo_engine.ltx_prompt import flatten
+        text = ('integrated_multimodal_description: [Shot 1] At 0:00, a tram crosses a bridge.\n'
+                'overall_soundscape: A soft bell and wheels on rails.\nnon_diegetic_music: N/A')
+        self.assertEqual(flatten(text), 'A tram crosses a bridge. Sound: A soft bell and wheels on rails.')
+        self.assertEqual(flatten('A fox in snow.'), 'A fox in snow.')
+
+
+class Sound(unittest.TestCase):
+    def test_stereo_at_32k(self):
+        import numpy as np
+        from freevideo_engine import ltx_worker
+        mono = np.sin(np.linspace(0, 100, 48000)).astype(np.float32)[None]
+        out = ltx_worker.stereo_at(mono, 48000)
+        self.assertEqual(out.shape, (2, 32000))
+        self.assertLessEqual(float(np.abs(out).max()), 1.)
+
+    def test_mp4_has_video_and_sound(self):
+        import tempfile
+        import numpy as np
+        try:
+            import av
+        except ImportError:
+            self.skipTest('PyAV is not in this Python')
+        from freevideo_engine import ltx_worker
+        frames = np.zeros((25, 64, 64, 3), np.uint8)
+        audio = ltx_worker.stereo_at(np.zeros((2, 48000), np.float32), 48000)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'v.mp4'
+            ltx_worker.write_mp4(frames, path, audio)
+            with av.open(str(path)) as container:
+                kinds = sorted(stream.type for stream in container.streams)
+                self.assertEqual(kinds, ['audio', 'video'])
+                self.assertEqual(container.streams.audio[0].codec_context.sample_rate, 32000)
+
+
 class NoH3Weights(unittest.TestCase):
-    """The LTX modules use only reviewed FreeVideo modules, none of which reads an H3 / VDN file."""
-    ALLOWED = {'agent.schema', 'comfy_bridge', 'comfy_continuation', 'comfy_environment', 'ltx_bridge',
-               'ltx_geometry', 'video_model', 'wan_capabilities'}
-    MODULES = ('ltx_bridge.py', 'ltx_generate.py', 'ltx_geometry.py', 'ltx_capabilities.py')
+    """The LTX modules use only reviewed FreeVideo modules, none of which reads an H3 / VDN file: plumbing
+    (processes, locks, progress, reports, metadata, the input-file register), the bridge's lease and event helpers,
+    and Wan mode's own reviewed helpers (wan_worker's memory sampler and first-frame fit, wan_prompt's sections)."""
+    ALLOWED = {'adaptive', 'agent.schema', 'comfy_bridge', 'comfy_capabilities', 'comfy_continuation',
+               'comfy_environment', 'comfy_metadata', 'comfy_progress', 'locking', 'ltx_bridge', 'ltx_generate',
+               'ltx_geometry', 'ltx_prompt', 'monitoring', 'private_refs', 'processes', 'prompt_vlm.receipt',
+               'sampling_progress', 'video_model', 'wan_capabilities', 'wan_generate', 'wan_prompt', 'wan_worker'}
+    MODULES = ('ltx_bridge.py', 'ltx_generate.py', 'ltx_geometry.py', 'ltx_capabilities.py', 'ltx_prompt.py',
+               'ltx_worker.py')
 
     def test_imports(self):
         for name in self.MODULES:
@@ -184,7 +246,18 @@ class NoH3Weights(unittest.TestCase):
         tree = ast.parse((PACKAGE / 'ltx_bridge.py').read_text(encoding='utf-8'))
         borrowed = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
                     and node.module == 'comfy_bridge' for alias in node.names}
-        self.assertLessEqual(borrowed, {'request_level', 'upscale_frames'})
+        self.assertLessEqual(borrowed, {'EventTail', '_SafeProgress', '_PlainProgress', '_device_generation_lease',
+                                        'engine_environment', 'installation', 'request_level', 'progress_message',
+                                        'source_root', 'upscale_frames'})
+
+    def test_worker_loads_only_ltx_weights(self):
+        tree = ast.parse((PACKAGE / 'ltx_worker.py').read_text(encoding='utf-8'))
+        modules = {node.module or '' for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+        modules |= {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+        self.assertFalse([m for m in modules if 'vdn' in m.lower() or 'minimax' in m.lower()])
+        names = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module == 'diffusers'
+                 for alias in node.names}
+        self.assertLessEqual(names, {'LTX2Pipeline', 'LTX2ImageToVideoPipeline', 'LTX2VideoTransformer3DModel'})
 
 
 if __name__ == '__main__':

@@ -2,17 +2,25 @@
 
 comfy_bridge.generate hands every request here when LTX mode is on, with the same arguments, as it does to wan_bridge
 in Wan mode. This module never reads an H3 / VDN file. Features LTX-2.3 mode cannot do (yet) are refused with a plain
-message before anything loads; the H3-only ones are the same as in Wan mode.
-
-Phase 1 of the port: the switch, the grid and the refusals are in place; the engine itself (ltx_worker) is not, so
-a video request ends with ENGINE_NOT_READY. The 4K and fast upscales (Real-ESRGAN, no video model) already work.
+message before anything loads; the H3-only ones are the same as in Wan mode. It runs ltx_worker in the LTX Python
+environment; the run folder holds what the library reads: video.mp4 (with the sound LTX made), video.request.json,
+video.engine.json, prompt.txt and comfy-request.json (whose command names 'generate').
 """
-from . import ltx_geometry
+import json
+import logging
+import os
+from pathlib import Path
+import subprocess
+import time
+import uuid
+
+from . import ltx_geometry, processes
+from .ltx_generate import failure_message, ltx_model, ltx_python, worker_command, worker_request, write_report
+from .monitoring import save
 
 LABEL = 'LTX-2.3'
+WORKER_ALLOCATOR = 'backend:native,expandable_segments:True'
 NOT_AVAILABLE = 'is not available with LTX-2.3.'
-ENGINE_NOT_READY = ('LTX-2.3 video generation is not ready in this FreeVideo build yet: its sizes, lengths and '
-                    'menus are, the engine comes next. Nothing was generated.')
 LONG_VIDEO_MESSAGE = ('LTX-2.3 mode makes one video of at most %d seconds and cannot continue it into a longer one.'
                       % (ltx_geometry.MAX_FRAMES // ltx_geometry.FPS))
 LONG_VIDEO_NEXT = ('Ask for %d seconds or less, or make several videos and join them in the editor.'
@@ -141,7 +149,8 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
              continue_from=None, frames=None, first_frame_reference=False, voice_reference=False, hide_tail=False,
              step_cache=None, upscale_factor=2, allow_empty_prompt=False, upscale_from=None, upscale_to=None,
              fast_mode=None, shown_estimate=None):
-    from .comfy_bridge import upscale_frames
+    from .comfy_bridge import (EventTail, _SafeProgress, _PlainProgress, _device_generation_lease, engine_environment,
+                               installation, progress_message, source_root, upscale_frames)
     from .comfy_environment import NOT_DISPATCHED, control_process
     if control_process(environ):
         raise RuntimeError(NOT_DISPATCHED)
@@ -161,6 +170,150 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
         raise ValueError('Write a description of the video, or allow an empty prompt.')
     if type(seed) is not int or not 0 <= seed < 2 ** 64:
         raise ValueError('Seed must be a whole number from 0 to 2^64 - 1')
-    steps_for(base_steps, two_pass, refine_steps, step_cache, upscale_factor)
-    validate_request(width, height, seconds, frames=frames)
-    raise ValueError(ENGINE_NOT_READY)
+    level, steps = steps_for(base_steps, two_pass, refine_steps, step_cache, upscale_factor)
+    shape = validate_request(width, height, seconds, frames=frames)
+    source = Path(source or source_root()).resolve()
+    root, machine = installation(source, environ)
+    environment = engine_environment(root, source, environ)
+    python = ltx_python(source, root, environment)
+    model = ltx_model(root, environment)
+    environment.update(FREEVIDEO_HOME=str(root), PYTHONPATH=str(source), PYTHONUNBUFFERED='1', PYTHONUTF8='1',
+                       PYTHONIOENCODING='utf-8', NO_COLOR='1', FREEVIDEO_UI_EVENTS='1',
+                       FREEVIDEO_HOST_PID=str(os.getpid()), FREEVIDEO_VIDEO_MODEL='ltx23',
+                       # The worker streams transformer blocks to the GPU on a side stream. ComfyUI's own process uses
+                       # the asynchronous allocator (backend:cudaMallocAsync) and its children inherit it; with it the
+                       # first step failed with an illegal memory access. ltx_proof.py ran with this one.
+                       PYTORCH_ALLOC_CONF=WORKER_ALLOCATOR, PYTORCH_CUDA_ALLOC_CONF=WORKER_ALLOCATOR)
+    environment.setdefault('FREEVIDEO_LOCK_PATH', str(Path(root) / 'engine.lock'))
+    # The installation's card, as managed.py gives the H3 engine (testing.environment); a pool's own binding wins.
+    if not environment.get('CUDA_VISIBLE_DEVICES') and machine.get('gpu_uuid'):
+        environment['CUDA_VISIBLE_DEVICES'] = machine['gpu_uuid']
+    for key in ('FREEVIDEO_RUNTIME_LOCK_FD', 'FREEVIDEO_RUNTIME_LOCK_HANDLE'):
+        environment.pop(key, None)
+    run = Path(output_directory).resolve() / 'FreeVideo' / time.strftime('%Y-%m-%d', time.gmtime()) / uuid.uuid4().hex
+    run.mkdir(parents=True, exist_ok=False)
+    output = run / 'video.mp4'
+    if prompt_rewrite_report:
+        from .prompt_vlm.receipt import attach
+        attach(root, prompt_rewrite_report, run)
+    (run / 'prompt.txt').write_text(prompt, encoding='utf-8')
+    if metadata is not None:
+        save(run / 'workflow.json', metadata)
+    staged = run / 'ltx-request.json'
+    command = worker_command(python, staged)
+    # The library reads the settings after 'generate' (comfy_library.run_settings); these are LTX's own.
+    shown_command = command + ['generate', '--video-model', 'ltx23', '--width', str(shape['width']),
+                               '--height', str(shape['height']), '--frames', str(shape['frames']),
+                               '--seed', str(seed), '--steps', str(steps)]
+    state = {'status': 'starting', 'video_model': 'ltx23', 'geometry': shape, 'seed': seed, 'installation': str(root),
+             'command': shown_command, 'output': str(output), 'source': str(source), 'steps': steps,
+             'model': str(model)}
+    if level:
+        state['level'] = level
+    try:
+        from server import PromptServer
+        prompt_id = getattr(PromptServer.instance, 'last_prompt_id', None)
+        if isinstance(prompt_id, str) and 0 < len(prompt_id) <= 128:
+            state['comfy_prompt_id'] = prompt_id
+    except (ImportError, AttributeError):
+        pass
+    save(run / 'comfy-request.json', state)
+    started = time.monotonic()
+    whole_progress = _SafeProgress(_PlainProgress())
+    from .comfy_progress import REPORTS
+    report_id = REPORTS.register(output)
+
+    def send_progress(message, event=None):
+        if progress:
+            progress(whole_progress.annotate(dict(message, report_id=report_id), event=event))
+
+    tail = EventTail(run / 'generate.log')
+
+    def poll():
+        if interrupted:
+            interrupted()
+        for event in tail.events():
+            if event.get('event') in ('frame_preview', 'frame_preview_clear'):
+                continue
+            message = progress_message(event)
+            if message:
+                send_progress(message, event)
+
+    process = None
+    try:
+        send_progress({'label': 'Preparing video'})
+        if interrupted:
+            interrupted()
+        image = None
+        if export_inputs:
+            send_progress({'label': 'Retaining and checking input media', 'timing_phase': 'encoding'})
+            extra = export_inputs(run, dict(shape)) or {}
+            if extra.get('conditioning'):
+                _refuse('Saved H3 conditioning')
+            image = check_media(extra.get('media'))
+            if extra.get('media'):
+                save(run / 'media.json', extra['media'])
+                from .private_refs import hold
+                hold('video:' + run.name, extra['media'])
+        request = worker_request(prompt, shape, steps, seed, output, run / 'video.engine.json', model, image=image)
+        if not request['prompt'] and allow_empty_prompt is not True:
+            raise ValueError('The prompt is empty for LTX-2.3.')
+        save(staged, request)
+        state['prompt_used'] = request['prompt']
+        if image:
+            state['task'] = 'i2v'
+        save(run / 'comfy-request.json', state)
+        note = adjustment_note(shape)
+        if note:
+            state['adjusted'] = note
+            logging.warning('[FreeVideo] %s', note)
+        send_progress({'label': 'Preparing %.2f s video with sound · %d × %d · LTX-2.3, %d steps%s'
+                       % (shape['seconds'], shape['width'], shape['height'], steps, ' · ' + note if note else '')})
+        if release_models:
+            release_models()
+        with _device_generation_lease(environment) as held, (run / 'generate.log').open('wb') as log:
+            process = processes.popen(command, env=environment, cwd=source, stdin=subprocess.DEVNULL,
+                                      stdout=log, stderr=subprocess.STDOUT, start_new_session=True, supervise=True,
+                                      pass_fds=held)
+            state.update(status='running', pid=process.pid)
+            save(run / 'comfy-request.json', state)
+            while process.poll() is None:
+                poll()
+                try:
+                    process.wait(timeout=.25)
+                except subprocess.TimeoutExpired:
+                    pass
+            poll()
+        try:
+            engine = json.loads((run / 'video.engine.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            engine = {}
+        report = write_report(output, request, engine, level=level, started=started, extra=report_extra)
+        if process.returncode or not report['success'] or len(engine.get('step_seconds', [])) != steps:
+            raise RuntimeError(failure_message(engine, process.returncode))
+        if comfy_metadata:
+            from .comfy_metadata import embed_comfy_metadata
+            state['workflow_in_video'] = embed_comfy_metadata(output, **comfy_metadata)
+        state.update(status='complete', request_seconds=report.get('request_seconds'),
+                     engine_report=str(run / 'video.engine.json'))
+        send_progress({'label': 'Video saved (LTX-2.3, with sound)', 'phase': 'complete', 'done': steps,
+                       'total': steps})
+        try:
+            from .comfy_capabilities import changed
+            changed()
+        except Exception:
+            pass
+        return output
+    except BaseException as error:
+        cancelled = isinstance(error, KeyboardInterrupt) or type(error).__name__ in ('InterruptProcessingException', 'CancelledError')
+        state.update(status='cancelled' if cancelled else 'failed', error=repr(error))
+        try:
+            if cancelled:
+                save(run / 'comfy-request.json', state)
+        finally:
+            if process is not None:
+                processes.stop(process)
+        raise
+    finally:
+        state['bridge_seconds'] = time.monotonic() - started
+        save(run / 'comfy-request.json', state)
