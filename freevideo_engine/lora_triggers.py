@@ -58,6 +58,13 @@ def _write(path, value):
 
 
 def _valid_name(name):
+    from .video_model import ltx_mode
+    if ltx_mode() and isinstance(name, str):
+        # LTX-2.3 mode keeps its LoRAs in the ltx23 subfolder (ltx_lora.FOLDER): one folder level, that one only.
+        from .ltx_lora import FOLDER
+        folder, _, rest = name.replace('\\', '/').partition('/')
+        if folder.lower() == FOLDER and rest:
+            name = rest
     return (valid_name(name) and '..' not in name
             and not any(c in name for c in (':', '\x00', '\r', '\n'))
             and name.lower().endswith('.safetensors'))

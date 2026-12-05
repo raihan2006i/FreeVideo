@@ -73,15 +73,19 @@ class Kept:
         process = self.process
 
         def read():
-            for line in process.stdout:
-                try:
-                    answer = json.loads(line)
-                except ValueError:
-                    continue
-                with self.mutex:
-                    if self.process is process:
-                        self.answers[answer.get('request')] = answer
-                        self.arrived.notify_all()
+            try:
+                for line in process.stdout:
+                    try:
+                        answer = json.loads(line)
+                    except ValueError:
+                        continue
+                    with self.mutex:
+                        if self.process is process:
+                            self.answers[answer.get('request')] = answer
+                            self.arrived.notify_all()
+            except (ValueError, OSError):
+                pass  # _stop closed the pipe while this thread was reading: the worker has ended
+
             with self.mutex:
                 if self.process is process:
                     self.ended = True  # the worker ended: whoever still waits gets no answer

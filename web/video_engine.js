@@ -28,7 +28,7 @@ export const KEYFRAMES = LTX && VIDEO_ENGINE.keyframes === true;
 // LTX-2.3 mode takes LoRAs, from their own folder (models/loras/ltx23; freevideo_engine/ltx_lora.py); Wan 2.2 none.
 export const LORAS = LTX && VIDEO_ENGINE.loras === true;
 // A name from ComfyUI's loras list that LTX-2.3 mode offers: in the ltx23 folder (H3 LoRAs are never offered).
-export const ltxLora = name => /^ltx23[\/]/i.test(String(name));
+export const ltxLora = name => /^ltx23[\\/]/i.test(String(name));
 // What the model's licence asks of the person who publishes its videos (LTX-2.3 mode), shown with the quality level.
 export const ENGINE_NOTICE = WAN && typeof VIDEO_ENGINE.notice === 'string' ? VIDEO_ENGINE.notice : '';
 export const ENGINE_LABEL = WAN ? String(VIDEO_ENGINE.label || 'Wan 2.2') : 'MiniMax H3';

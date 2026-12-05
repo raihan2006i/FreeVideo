@@ -262,7 +262,7 @@ class NoH3Weights(unittest.TestCase):
     and Wan mode's own reviewed helpers (wan_worker's memory sampler and first-frame fit, wan_prompt's sections)."""
     ALLOWED = {'adaptive', 'agent.schema', 'chain_plan', 'comfy_bridge', 'comfy_capabilities', 'comfy_continuation',
                'comfy_environment', 'comfy_metadata', 'comfy_progress', 'gpu_pool', 'locking', 'ltx_bridge',
-               'ltx_devices', 'ltx_generate', 'ltx_lora', 'ltx_resident', 'ltx_worker', 'lora_check',
+               'ltx_devices', 'ltx_generate', 'ltx_lora', 'ltx_resident', 'ltx_worker', 'lora_check', 'lora_triggers',
                'ltx_geometry', 'ltx_prompt', 'monitoring', 'private_refs', 'processes', 'prompt_vlm.receipt',
                'sampling_progress', 'video_model', 'wan_capabilities', 'wan_generate', 'wan_prompt', 'wan_worker'}
     MODULES = ('ltx_bridge.py', 'ltx_generate.py', 'ltx_geometry.py', 'ltx_capabilities.py', 'ltx_prompt.py',
@@ -648,6 +648,21 @@ class Loras(unittest.TestCase):
             lora_check.check_installed_file(path)  # H3 mode: its own check, as before
             ltx_check.assert_not_called()
 
+    def test_trigger_names(self):
+        from freevideo_engine import lora_triggers
+        names = ('ltx23\\a.safetensors', 'ltx23/a.safetensors', 'LTX23/a.safetensors')
+        with environment({video_model.ENV: 'ltx23'}):
+            for name in names:
+                self.assertTrue(lora_triggers._valid_name(name), name)
+            for name in ('h3/a.safetensors', 'ltx23/sub/a.safetensors', 'ltx23/../a.safetensors', 'ltx23/',
+                         'ltx23/a.ckpt'):
+                self.assertFalse(lora_triggers._valid_name(name), name)
+            self.assertTrue(lora_triggers._valid_name('a.safetensors'))
+        with environment({}):  # H3 mode: top-level names only, as before
+            for name in names:
+                self.assertFalse(lora_triggers._valid_name(name), name)
+            self.assertTrue(lora_triggers._valid_name('a.safetensors'))
+
     def test_hooks(self):
         try:
             import torch
@@ -689,6 +704,21 @@ class Loras(unittest.TestCase):
             self.assertIs(ltx_capabilities.page_settings()['loras'], True)
         script = (PACKAGE.parent / 'web' / 'video_engine.js').read_text(encoding='utf-8')
         self.assertIn("export const LORAS = LTX && VIDEO_ENGINE.loras === true;", script)
+        # ComfyUI lists LoRAs with the system's separator: ltx23\name on Windows, ltx23/name elsewhere.
+        import json
+        import re
+        import shutil
+        import subprocess
+        line = next(l for l in script.splitlines() if l.startswith('export const ltxLora'))
+        node = shutil.which('node')
+        if node:
+            names = ['ltx23\\a.safetensors', 'ltx23/a.safetensors', 'LTX23\\b.safetensors', 'other\\ltx23.safetensors',
+                     'ltx23.safetensors', 'h3\\ltx23\\a.safetensors']
+            code = line.replace('export ', '') + '\nconsole.log(JSON.stringify(%s.map(ltxLora)))' % json.dumps(names)
+            result = json.loads(subprocess.run([node, '-e', code], capture_output=True, text=True, check=True).stdout)
+            self.assertEqual(result, [True, True, True, False, False, False])
+        else:
+            self.assertIsNotNone(re.search(r'\[\\\\/\]', line))
         studio = (PACKAGE.parent / 'web' / 'studio.js').read_text(encoding='utf-8')
         self.assertEqual(studio.count('WAN && !LORAS'), 2)
         self.assertIn("(chip.id === 'lora' && !LORAS)", studio)
