@@ -110,7 +110,19 @@ class LtxMode(unittest.TestCase):
         self.assertFalse(compile_.start(['never-run'], environment={}, cwd='.', log='x.log', lock='x.lock',
                                         busy=lambda: False))
         warmer = video_warm.VideoWarmer(lambda: self.fail('installation read'), busy=lambda: False)
-        self.assertEqual(warmer.warm({}), video_warm.skipped('ltx23'))
+        # The engine's own warm-ups (startup, rewarm) load nothing; the page's light one only reports.
+        self.assertEqual(warmer.warm({}, origin='startup'), video_warm.skipped('ltx23'))
+        self.assertEqual(warmer.warm({})['warm'], 'skipped')
+        self.assertIsNone(warmer.thread)
+
+    def test_the_pages_full_warm_up_goes_to_the_ltx_worker(self):
+        from freevideo_engine import video_warm
+        warmer = video_warm.VideoWarmer(lambda: self.fail('installation read'), busy=lambda: False)
+        with mock.patch('freevideo_engine.ltx_bridge.warm', return_value=dict(warm='loading')) as warm:
+            self.assertEqual(warmer.warm(dict(level='full')), dict(warm='loading'))
+        warm.assert_called_once_with('full', 'eager')
+        busy = video_warm.VideoWarmer(lambda: None, busy=lambda: True)
+        self.assertEqual(busy.warm(dict(level='full')), video_warm.skipped('busy'))
 
     def test_page_settings(self):
         page = ltx_capabilities.page_settings()
@@ -228,11 +240,11 @@ class NoH3Weights(unittest.TestCase):
     and Wan mode's own reviewed helpers (wan_worker's memory sampler and first-frame fit, wan_prompt's sections)."""
     ALLOWED = {'adaptive', 'agent.schema', 'comfy_bridge', 'comfy_capabilities', 'comfy_continuation',
                'comfy_environment', 'comfy_metadata', 'comfy_progress', 'gpu_pool', 'locking', 'ltx_bridge',
-               'ltx_devices', 'ltx_generate',
+               'ltx_devices', 'ltx_generate', 'ltx_resident',
                'ltx_geometry', 'ltx_prompt', 'monitoring', 'private_refs', 'processes', 'prompt_vlm.receipt',
                'sampling_progress', 'video_model', 'wan_capabilities', 'wan_generate', 'wan_prompt', 'wan_worker'}
     MODULES = ('ltx_bridge.py', 'ltx_generate.py', 'ltx_geometry.py', 'ltx_capabilities.py', 'ltx_prompt.py',
-               'ltx_worker.py', 'ltx_devices.py')
+               'ltx_worker.py', 'ltx_devices.py', 'ltx_resident.py')
 
     def test_imports(self):
         for name in self.MODULES:
@@ -322,3 +334,163 @@ class SecondCard(unittest.TestCase):
         self.assertNotIn('second_gpu', worker_request('a cat', shape, 8, 1, 'o.mp4', 'm.json', 'model'))
         self.assertEqual(worker_request('a cat', shape, 8, 1, 'o.mp4', 'm.json', 'model',
                                         second_gpu='RTX 3060 Ti')['second_gpu'], 'RTX 3060 Ti')
+
+
+FAKE_WORKER = r'''
+import json, sys
+for line in sys.stdin:
+    command = json.loads(line)
+    if command.get('stop'):
+        break
+    request = json.loads(open(command['request'], encoding='utf-8').read())
+    open(command['log'], 'a', encoding='utf-8').write('worker %d\n' % __import__('os').getpid())
+    print(json.dumps(dict(request=command['request'], ok=request.get('ok', True))), flush=True)
+    if not request.get('ok', True):
+        break
+'''
+
+
+class KeptWorker(unittest.TestCase):
+    """Phase 4: ltx_resident keeps one worker between videos and gives it up when it fails, idles or is asked to."""
+
+    def setUp(self):
+        import sys
+        import tempfile
+        from freevideo_engine import ltx_resident
+        self.folder = Path(tempfile.mkdtemp())
+        (self.folder / 'fake_worker.py').write_text(FAKE_WORKER, encoding='utf-8')
+        patcher = mock.patch.object(ltx_resident, 'COMMAND', ('-B', str(self.folder / 'fake_worker.py')))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.kept = ltx_resident.Kept()
+        self.addCleanup(self.kept.stop, 'test_end')
+        self.python = sys.executable
+        self.env = dict(os.environ, CUDA_VISIBLE_DEVICES='GPU-x')
+
+    def video(self, name, ok=True, env=None):
+        import json
+        request = self.folder / (name + '.json')
+        request.write_text(json.dumps(dict(ok=ok)), encoding='utf-8')
+        log = self.folder / (name + '.log')
+        result = self.kept.run(self.python, self.folder, env or self.env, request, log, self.folder / 'worker.log',
+                               lambda: None)
+        return result, log.read_text(encoding='utf-8').split()[-1] if log.exists() else None
+
+    def test_keeps_one_worker_between_videos(self):
+        first, pid = self.video('a')
+        second, again = self.video('b')
+        self.assertTrue(first and second)
+        self.assertEqual(pid, again)
+        self.assertTrue(self.kept.status()['kept'])
+
+    def test_failure_and_changed_settings_start_afresh(self):
+        _, pid = self.video('a')
+        ok, _ = self.video('b', ok=False)
+        self.assertFalse(ok)
+        self.assertFalse(self.kept.status()['kept'])
+        _, after_failure = self.video('c')
+        _, other_card = self.video('d', env=dict(self.env, CUDA_VISIBLE_DEVICES='GPU-y'))
+        self.assertEqual(len({pid, after_failure, other_card}), 3)
+
+    def test_release_when_idle_never_while_busy(self):
+        self.assertEqual(self.kept.release()['reason'], 'nothing_held')
+        self.video('a')
+        self.kept.busy = True
+        self.assertFalse(self.kept.release()['released'])
+        self.kept.busy = False
+        self.assertTrue(self.kept.release('picture')['released'])
+        self.assertEqual(self.kept.status()['released'][-1]['reason'], 'picture')
+
+    def preload(self, name='warm'):
+        import json
+        request = self.folder / (name + '.json')
+        request.write_text(json.dumps(dict(ok=True)), encoding='utf-8')
+        return self.kept.preload(self.python, self.folder, self.env, request, self.folder / (name + '.log'),
+                                 self.folder / 'worker.log')
+
+    def test_preload_starts_the_worker_a_video_then_uses(self):
+        self.assertEqual(self.preload()['warm'], 'loading')
+        process = self.kept.process
+        ok, _ = self.video('a')
+        self.assertTrue(ok)
+        self.assertIs(self.kept.process, process)
+        self.assertEqual(self.preload('again')['warm'], 'ready')
+
+    def test_preload_never_in_the_way(self):
+        self.kept.busy = 1
+        self.assertEqual(self.preload()['reason'], 'busy')
+        self.kept.busy = 0
+        self.assertEqual(self.kept.cancel_preload()['warm'], 'none')
+
+    def test_stop_ends_the_worker_at_once(self):
+        self.video('a')
+        process = self.kept.process
+        self.kept.stop('cancelled')
+        self.assertIsNotNone(process.poll())
+        self.assertFalse(self.kept.status()['kept'])
+
+    def test_a_videos_own_unload_keeps_the_worker(self):
+        from types import SimpleNamespace
+        from freevideo_engine import comfy_residency, ltx_resident
+        calls = []
+        memory = SimpleNamespace(free_memory=lambda required, device, *a, **k: None, get_free_memory=lambda d: 0)
+        comfy_residency.install(memory)
+        with environment(LTX), mock.patch.object(ltx_resident, 'release', lambda reason: calls.append(reason)),                 mock.patch.object(comfy_residency, 'release_image_worker', lambda: None):
+            with comfy_residency.keep_engine_cache():
+                memory.free_memory(1 << 30, 'cuda')
+            self.assertEqual(calls, [])
+            memory.free_memory(1 << 30, 'cuda')
+            self.assertEqual(calls, ['comfy_model'])
+
+    def test_keep_setting(self):
+        from freevideo_engine.ltx_resident import keep_seconds
+        self.assertEqual(keep_seconds({}), 900.)
+        self.assertEqual(keep_seconds({'FREEVIDEO_LTX_KEEP_SECONDS': '0'}), 0.)
+        self.assertEqual(keep_seconds({'FREEVIDEO_LTX_KEEP_SECONDS': 'soon'}), 900.)
+
+    def test_release_hooks_only_in_ltx_mode(self):
+        from freevideo_engine.comfy_residency import release_ltx
+        with environment({}):
+            self.assertIsNone(release_ltx('picture'))
+        with environment(LTX):
+            self.assertEqual(release_ltx('picture')['released'], False)
+
+
+class KeptEncoder(unittest.TestCase):
+    """Phase 4: a kept worker keeps Gemma in 4-bit on the second card when it can; otherwise the bf16 text encoder
+    runs in its own process as before."""
+
+    def choice(self, request=None, keep=True, cards=2, free=7 * 2 ** 30, env=None, bnb=True):
+        from types import SimpleNamespace
+        from freevideo_engine import ltx_worker
+        torch = SimpleNamespace(cuda=SimpleNamespace(device_count=lambda: cards, mem_get_info=lambda i: (free, 8 << 30)))
+        request = {'second_gpu': 'RTX 3060 Ti', 'model': 'models/ltx23/LTX'} if request is None else request
+        with environment(env or {}), mock.patch.dict(ltx_worker.KEPT, clear=True), \
+                mock.patch('importlib.util.find_spec', lambda name: object() if bnb else None):
+            return ltx_worker.encoder_choice(request, torch, keep)
+
+    def test_4bit_only_in_a_kept_worker_with_a_second_card_and_room(self):
+        self.assertEqual(self.choice(), '4bit')
+        self.assertEqual(self.choice(keep=False), 'full')
+        self.assertEqual(self.choice(request={}), 'full')
+        self.assertEqual(self.choice(cards=1), 'full')
+        self.assertEqual(self.choice(free=5 * 2 ** 30), 'full')
+        self.assertEqual(self.choice(bnb=False), 'full')
+        self.assertEqual(self.choice(env={'FREEVIDEO_LTX_TEXT_ENCODER': 'full'}), 'full')
+
+    def test_no_copy_yet_and_a_video_model_kept_uses_the_full_encoder(self):
+        from freevideo_engine import ltx_worker
+        with mock.patch.dict(ltx_worker.KEPT, {'pipe': object()}):
+            from types import SimpleNamespace
+            torch = SimpleNamespace(cuda=SimpleNamespace(device_count=lambda: 2,
+                                                         mem_get_info=lambda i: (7 << 30, 8 << 30)))
+            self.assertEqual(ltx_worker.encoder_choice({'second_gpu': 'x', 'model': 'nowhere/LTX'}, torch, True),
+                             'full')
+
+    def test_where_the_copy_lives(self):
+        from freevideo_engine.ltx_worker import encoder_cache
+        with environment({}):
+            self.assertEqual(encoder_cache({'model': 'C:/models/ltx23/LTX-2.3-Distilled-Diffusers'}),
+                             Path('C:/models/ltx23/LTX-2.3-Distilled-Diffusers-text-encoder-nf4'))
+        with environment({'FREEVIDEO_LTX_ENCODER_CACHE': 'D:/cache/gemma'}):
+            self.assertEqual(encoder_cache({'model': 'x'}), Path('D:/cache/gemma'))

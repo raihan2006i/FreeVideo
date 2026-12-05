@@ -542,6 +542,10 @@ class SessionOwner:
 
     def release_idle(self, reason='requested'):
         """Give the card and host memory back on a caller's request; never touches a running request."""
+        from .comfy_residency import release_ltx
+        ltx = release_ltx(reason)
+        if ltx is not None:
+            return ltx  # LTX-2.3 mode keeps no H3 worker
         with self.mutex:
             if self.active:
                 return dict(released=False, reason='busy')

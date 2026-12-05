@@ -27,6 +27,57 @@ LONG_VIDEO_NEXT = ('Ask for %d seconds or less, or make several videos and join 
                    % (ltx_geometry.MAX_FRAMES // ltx_geometry.FPS))
 
 
+def worker_setup(source, environ=None):
+    """What runs the LTX worker for this installation: (root, machine, python, model, environment, second card).
+    Shared by a video (generate) and the Create panel's warm-up (warm)."""
+    from .comfy_bridge import engine_environment, installation
+    root, machine = installation(source, environ)
+    environment = engine_environment(root, source, environ)
+    python = ltx_python(source, root, environment)
+    model = ltx_model(root, environment)
+    environment.update(FREEVIDEO_HOME=str(root), PYTHONPATH=str(source), PYTHONUNBUFFERED='1', PYTHONUTF8='1',
+                       PYTHONIOENCODING='utf-8', NO_COLOR='1', FREEVIDEO_UI_EVENTS='1',
+                       FREEVIDEO_HOST_PID=str(os.getpid()), FREEVIDEO_VIDEO_MODEL='ltx23',
+                       # The worker streams transformer blocks to the GPU on a side stream. ComfyUI's own process uses
+                       # the asynchronous allocator (backend:cudaMallocAsync) and its children inherit it; with it the
+                       # first step failed with an illegal memory access. ltx_proof.py ran with this one.
+                       PYTORCH_ALLOC_CONF=WORKER_ALLOCATOR, PYTORCH_CUDA_ALLOC_CONF=WORKER_ALLOCATOR)
+    environment.setdefault('FREEVIDEO_LOCK_PATH', str(Path(root) / 'engine.lock'))
+    # The installation's card, as managed.py gives the H3 engine (testing.environment); a pool's own binding wins.
+    if not environment.get('CUDA_VISIBLE_DEVICES') and machine.get('gpu_uuid'):
+        environment['CUDA_VISIBLE_DEVICES'] = machine['gpu_uuid']
+    # A second card holds and runs the last transformer blocks (ltx_devices); the worker sees it as cuda:1.
+    second = second_card(environment.get('CUDA_VISIBLE_DEVICES', ''))
+    if second:
+        environment['CUDA_VISIBLE_DEVICES'] += ',' + second.uuid
+    for key in ('FREEVIDEO_RUNTIME_LOCK_FD', 'FREEVIDEO_RUNTIME_LOCK_HANDLE'):
+        environment.pop(key, None)
+    return root, machine, python, model, environment, second
+
+
+def warm(level='full', mode='eager', environ=None):
+    """The Create panel's warm-up in LTX mode (video_warm): with keeping on, start the kept worker and have it load
+    the text encoder and the video model while the prompt is being written. 'light' and 'conservative' only report:
+    reading 30 GB of files into the file cache would only push other things out of memory here."""
+    from .ltx_resident import KEPT, keep_seconds
+    if level != 'full' or mode == 'conservative':
+        return dict(warm='ready' if KEPT.alive() else 'skipped', reason='ltx_full_only')
+    from .comfy_bridge import source_root
+    source = Path(source_root()).resolve()
+    root, machine, python, model, environment, second = worker_setup(source, environ)
+    if keep_seconds(environment) <= 0:
+        return dict(warm='skipped', reason='keeping_off')
+    folder = Path(root) / 'cache' / 'ltx-warm'
+    folder.mkdir(parents=True, exist_ok=True)
+    staged = folder / ('warm-%s.json' % uuid.uuid4().hex)
+    shape = ltx_geometry.geometry(seconds=5)
+    request = worker_request('', shape, ltx_geometry.DISTILLED_STEPS, 0, folder / 'warm.mp4', folder / 'warm.json',
+                             model, second_gpu=second.name if second else None)
+    save(staged, request)
+    return KEPT.preload(python, source, environment, staged, Path(root) / 'logs' / 'ltx-warm.log',
+                        Path(root) / 'logs' / 'ltx-worker.log')
+
+
 def second_card(main):
     """ltx_devices.second_gpu for the ComfyUI process; a card that cannot be read leaves the video on one card."""
     try:
@@ -183,27 +234,7 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
     level, steps = steps_for(base_steps, two_pass, refine_steps, step_cache, upscale_factor)
     shape = validate_request(width, height, seconds, frames=frames)
     source = Path(source or source_root()).resolve()
-    root, machine = installation(source, environ)
-    environment = engine_environment(root, source, environ)
-    python = ltx_python(source, root, environment)
-    model = ltx_model(root, environment)
-    environment.update(FREEVIDEO_HOME=str(root), PYTHONPATH=str(source), PYTHONUNBUFFERED='1', PYTHONUTF8='1',
-                       PYTHONIOENCODING='utf-8', NO_COLOR='1', FREEVIDEO_UI_EVENTS='1',
-                       FREEVIDEO_HOST_PID=str(os.getpid()), FREEVIDEO_VIDEO_MODEL='ltx23',
-                       # The worker streams transformer blocks to the GPU on a side stream. ComfyUI's own process uses
-                       # the asynchronous allocator (backend:cudaMallocAsync) and its children inherit it; with it the
-                       # first step failed with an illegal memory access. ltx_proof.py ran with this one.
-                       PYTORCH_ALLOC_CONF=WORKER_ALLOCATOR, PYTORCH_CUDA_ALLOC_CONF=WORKER_ALLOCATOR)
-    environment.setdefault('FREEVIDEO_LOCK_PATH', str(Path(root) / 'engine.lock'))
-    # The installation's card, as managed.py gives the H3 engine (testing.environment); a pool's own binding wins.
-    if not environment.get('CUDA_VISIBLE_DEVICES') and machine.get('gpu_uuid'):
-        environment['CUDA_VISIBLE_DEVICES'] = machine['gpu_uuid']
-    # A second card holds and runs the last transformer blocks (ltx_devices); the worker sees it as cuda:1.
-    second = second_card(environment.get('CUDA_VISIBLE_DEVICES', ''))
-    if second:
-        environment['CUDA_VISIBLE_DEVICES'] += ',' + second.uuid
-    for key in ('FREEVIDEO_RUNTIME_LOCK_FD', 'FREEVIDEO_RUNTIME_LOCK_HANDLE'):
-        environment.pop(key, None)
+    root, machine, python, model, environment, second = worker_setup(source, environ)
     run = Path(output_directory).resolve() / 'FreeVideo' / time.strftime('%Y-%m-%d', time.gmtime()) / uuid.uuid4().hex
     run.mkdir(parents=True, exist_ok=False)
     output = run / 'video.mp4'
@@ -256,6 +287,7 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
                 send_progress(message, event)
 
     process = None
+    kept = False
     try:
         send_progress({'label': 'Preparing video'})
         if interrupted:
@@ -288,26 +320,39 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
                        % (shape['seconds'], shape['width'], shape['height'], steps, ' · ' + note if note else '')})
         if release_models:
             release_models()
-        with _device_generation_lease(environment) as held, (run / 'generate.log').open('wb') as log:
-            process = processes.popen(command, env=environment, cwd=source, stdin=subprocess.DEVNULL,
-                                      stdout=log, stderr=subprocess.STDOUT, start_new_session=True, supervise=True,
-                                      pass_fds=held)
-            state.update(status='running', pid=process.pid)
+        from .ltx_resident import KEPT, keep_seconds
+        if keep_seconds(environment) > 0:
+            # The kept worker (ltx_resident) loads the video model once and keeps it for the next video.
+            kept = True
+            (run / 'generate.log').touch()
+            state.update(status='running', kept_worker=True)
             save(run / 'comfy-request.json', state)
-            while process.poll() is None:
-                poll()
-                try:
-                    process.wait(timeout=.25)
-                except subprocess.TimeoutExpired:
-                    pass
+            ok = KEPT.run(python, source, environment, staged, run / 'generate.log',
+                          Path(root) / 'logs' / 'ltx-worker.log', poll)
             poll()
+            returncode = 0 if ok else 1
+        else:
+            with _device_generation_lease(environment) as held, (run / 'generate.log').open('wb') as log:
+                process = processes.popen(command, env=environment, cwd=source, stdin=subprocess.DEVNULL,
+                                          stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                          supervise=True, pass_fds=held)
+                state.update(status='running', pid=process.pid)
+                save(run / 'comfy-request.json', state)
+                while process.poll() is None:
+                    poll()
+                    try:
+                        process.wait(timeout=.25)
+                    except subprocess.TimeoutExpired:
+                        pass
+                poll()
+            returncode = process.returncode
         try:
             engine = json.loads((run / 'video.engine.json').read_text(encoding='utf-8'))
         except (OSError, ValueError):
             engine = {}
         report = write_report(output, request, engine, level=level, started=started, extra=report_extra)
-        if process.returncode or not report['success'] or len(engine.get('step_seconds', [])) != steps:
-            raise RuntimeError(failure_message(engine, process.returncode))
+        if returncode or not report['success'] or len(engine.get('step_seconds', [])) != steps:
+            raise RuntimeError(failure_message(engine, returncode))
         if comfy_metadata:
             from .comfy_metadata import embed_comfy_metadata
             state['workflow_in_video'] = embed_comfy_metadata(output, **comfy_metadata)
@@ -330,6 +375,9 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
         finally:
             if process is not None:
                 processes.stop(process)
+            if kept:
+                from .ltx_resident import KEPT
+                KEPT.stop('cancelled' if cancelled else 'failed')
         raise
     finally:
         state['bridge_seconds'] = time.monotonic() - started

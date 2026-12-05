@@ -56,6 +56,7 @@ def release_native(server, *, timeout=10.):
     ComfyUI's prompt worker does it between prompts, through the same unload command its own
     "free memory" button sends. Nothing happens when no native model is loaded, or while a prompt
     is running (its models are in use). Returns what was released."""
+    release_ltx('picture_or_prompt_model')
     memory = _native()
     if memory is None or not memory.current_loaded_models or server is None or _prompt_running(server):
         return None
@@ -86,6 +87,15 @@ def release_image_worker():
         pass  # Native models must load whether or not the image option is installed.
 
 
+def release_ltx(reason):
+    """An idle kept LTX-2.3 worker (ltx_resident) gives the cards and memory back; nothing happens in other modes."""
+    from .video_model import ltx_mode
+    if ltx_mode():
+        from .ltx_resident import release
+        return release(reason)
+    return None
+
+
 def install(memory):
     if getattr(memory.free_memory, '_freevideo_resident_cooperation', False) is True:
         return
@@ -102,6 +112,8 @@ def install(memory):
                 OWNER.release('comfy_model')
         if device is None or memory_required > memory.get_free_memory(device):
             release_image_worker()
+            if not getattr(_local, 'keep', False):  # a video's own unload keeps the kept LTX worker, as H3's
+                release_ltx('comfy_model')
         return original(memory_required, device, *args, **kwargs)
 
     free_memory._freevideo_resident_cooperation = True

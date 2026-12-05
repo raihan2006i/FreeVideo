@@ -33,6 +33,9 @@ if __name__ == '__main__' and '--encode-to' not in sys.argv:
     print(json.dumps({'event': 'worker_start', 'pid': os.getpid(), 'epoch': time.time(),
                       'video_model': 'ltx23'}), flush=True)
 
+# The model is on disk: nothing is fetched from the network (transformers would otherwise look for hub kernels).
+os.environ.setdefault('HF_HUB_OFFLINE', '1')
+
 # Before torch loads: the asynchronous allocator a ComfyUI parent passes down broke the side-stream block transfers
 # (an illegal memory access on the first step); ltx_bridge.WORKER_ALLOCATOR is what LTX was measured with.
 for _key in ('PYTORCH_ALLOC_CONF', 'PYTORCH_CUDA_ALLOC_CONF'):
@@ -78,6 +81,179 @@ def validate(request):
     for flag in ('continuation', 'two_pass', 'lora', 'original_audio', 'voice_reference', 'reference_video'):
         if request.get(flag):
             raise LtxUnsupported('LTX-2.3 mode does not support %s.' % flag.replace('_', ' '))
+
+
+ENCODER_ENV = 'FREEVIDEO_LTX_TEXT_ENCODER'  # auto (default), 4bit or full
+ENCODER_FREE_BYTES = int(6.5 * 2 ** 30)  # measured: 5.5 GB held, 7.0 GB at its peak while encoding
+
+
+def encoder_choice(request, torch, keep):
+    """'4bit' to keep Gemma in 4-bit on the second card (kept worker only), else 'full' (its own process, bf16)."""
+    wanted = os.environ.get(ENCODER_ENV, 'auto').strip().lower()
+    if wanted == 'full' or not keep or not request.get('second_gpu') or torch.cuda.device_count() < 2:
+        return 'full'
+    if KEPT.get('encoder') is not None:
+        return '4bit'
+    if not encoder_cache_ready(request) and KEPT.get('pipe') is not None:
+        return 'full'  # making the 4-bit copy needs the first card's memory, which the kept video model now uses
+    import importlib.util
+    if importlib.util.find_spec('bitsandbytes') is None:
+        return 'full'
+    if torch.cuda.mem_get_info(1)[0] < ENCODER_FREE_BYTES:
+        return 'full'
+    return '4bit'
+
+
+def gemma_hidden(torch):
+    class GemmaHidden(torch.nn.Module):
+        """Gemma 3 in 4-bit on the second card, without its output layer (LTX reads only the hidden states). The
+        262k-word table (2 GB in bf16) is looked up in system memory and only the result goes to the card."""
+
+        def __init__(self, folder, device):
+            super().__init__()
+            from safetensors import safe_open
+            from transformers import BitsAndBytesConfig, Gemma3ForConditionalGeneration
+            self.device = device
+            index = json.loads((folder / 'model.safetensors.index.json').read_text(encoding='utf-8'))
+            name = next(key for key in index['weight_map'] if key.endswith('embed_tokens.weight') and 'vision' not in key)
+            with safe_open(str(folder / index['weight_map'][name]), 'pt') as shard:
+                self.table = shard.get_tensor(name).to(torch.bfloat16)
+            on_card = str(device)
+            quant = encoder_quantization(torch)
+            # Only the language layers go to the card; the image part and output layer are never used.
+            placement = {'model.language_model.embed_tokens': 'cpu', 'model.vision_tower': 'cpu',
+                         'model.multi_modal_projector': 'cpu', 'lm_head': 'cpu', 'model.language_model.layers': on_card,
+                         'model.language_model.norm': on_card, 'model.language_model.rotary_emb': on_card,
+                         'model.language_model.rotary_emb_local': on_card}
+            full = Gemma3ForConditionalGeneration.from_pretrained(
+                folder, quantization_config=quant, torch_dtype=torch.bfloat16, device_map=placement,
+                low_cpu_mem_usage=True, use_kernels=False).eval()
+            # Keep only the language layers: the parts left in system memory (word table, image part, output layer)
+            # are held there in fp32 and are never used here (measured: 14 GB held after loading, not 2 GB).
+            self.language = full.model.language_model
+            self.language.embed_tokens = torch.nn.Identity()
+            self.scale = torch.tensor(full.config.text_config.hidden_size ** .5, dtype=torch.bfloat16)
+            del full
+            gc.collect()
+
+        def forward(self, input_ids, attention_mask=None, **kwargs):
+            embeds = torch.nn.functional.embedding(input_ids.cpu(), self.table) * self.scale
+            return self.language(inputs_embeds=embeds.to(self.device),
+                                                  attention_mask=attention_mask.to(self.device), **kwargs)
+
+        @property
+        def dtype(self):
+            return torch.bfloat16
+    return GemmaHidden
+
+
+CACHE_ENV = 'FREEVIDEO_LTX_ENCODER_CACHE'
+CACHE_MARK = 'freevideo-encoder.json'
+
+
+def encoder_cache(request):
+    """Where the ready-made 4-bit text encoder is kept: FREEVIDEO_LTX_ENCODER_CACHE, else a folder beside the model
+    (<model folder>-text-encoder-nf4). Made once from the model's own text encoder (build_encoder_cache)."""
+    chosen = os.environ.get(CACHE_ENV)
+    if chosen:
+        return Path(chosen)
+    model = Path(request['model'])
+    return model.with_name(model.name + '-text-encoder-nf4')
+
+
+def encoder_cache_ready(request):
+    return (encoder_cache(request) / CACHE_MARK).is_file()
+
+
+def encoder_quantization(torch):
+    """Gemma's language layers in nf4; its image part and output layer, never used here, stay unquantized and are
+    placed in system memory when loading (which is why fp32 CPU offload is allowed)."""
+    from transformers import BitsAndBytesConfig
+    return BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type='nf4', bnb_4bit_compute_dtype=torch.bfloat16,
+                              bnb_4bit_use_double_quant=True, llm_int8_enable_fp32_cpu_offload=True,
+                              llm_int8_skip_modules=['lm_head', 'vision_tower', 'model.vision_tower',
+                                                     'multi_modal_projector', 'model.multi_modal_projector'])
+
+
+def build_encoder_cache(request):
+    """--build-encoder-cache (its own process): quantize the model's Gemma to nf4 on the first card and save it.
+    Reading the 46 GB fp32 text encoder takes about a minute and much memory, so it happens once, before any video
+    model is loaded; later loads read the 7.8 GB copy in seconds."""
+    import shutil
+    import torch
+    from transformers import Gemma3ForConditionalGeneration
+    cache = encoder_cache(request)
+    partial = cache.with_name(cache.name + '.partial')
+    shutil.rmtree(partial, ignore_errors=True)
+    full = Gemma3ForConditionalGeneration.from_pretrained(
+        Path(request['model']) / 'text_encoder', quantization_config=encoder_quantization(torch),
+        torch_dtype=torch.bfloat16, device_map={'': 'cuda:0'}, low_cpu_mem_usage=True, use_kernels=False)
+    full.save_pretrained(partial, max_shard_size='2GB')
+    (partial / CACHE_MARK).write_text(json.dumps(dict(
+        kind='gemma3-12b-nf4', source=str(Path(request['model']) / 'text_encoder'), made=time.time(),
+        note='Made by FreeVideo from the LTX-2.3 text encoder; delete to make it again.'), indent=1), encoding='utf-8')
+    if cache.exists():
+        shutil.rmtree(cache)
+    partial.rename(cache)
+
+
+def ensure_encoder_cache(request, metrics):
+    """The ready-made 4-bit text encoder, made first if missing (in a child process, as the bf16 encoder runs)."""
+    if encoder_cache_ready(request):
+        return encoder_cache(request)
+    import subprocess
+    emit('model_load_phase', phase='Preparing the text encoder (once, about a minute)', stage='text_encoder')
+    started = time.perf_counter()
+    staged = Path(request.get('metrics') or encoder_cache(request)).with_suffix('.cache-request.json')
+    staged.write_text(json.dumps(request), encoding='utf-8')
+    try:
+        code = subprocess.run([sys.executable, '-B', '-m', 'freevideo_engine.ltx_worker', '--request', str(staged),
+                               '--build-encoder-cache'], stdout=sys.stdout, stderr=sys.stderr).returncode
+    finally:
+        try:
+            staged.unlink()
+        except OSError:
+            pass
+    if code != 0 or not encoder_cache_ready(request):
+        raise RuntimeError('Preparing the LTX-2.3 text encoder stopped (exit code %d).' % code)
+    metrics['timings']['encoder_cache_seconds'] = time.perf_counter() - started
+    return encoder_cache(request)
+
+
+def load_kept_encoder(request, torch, metrics):
+    """The 4-bit Gemma on the second card, from the ready-made copy; kept in KEPT['encoder']."""
+    if KEPT.get('encoder') is not None:
+        metrics['timings']['text_encoder_load_seconds'] = 0.
+        return KEPT['encoder']
+    from diffusers import LTX2Pipeline
+    cache = ensure_encoder_cache(request, metrics)
+    emit('model_load_phase', phase='Loading text encoder', stage='text_encoder')
+    started = time.perf_counter()
+    text = LTX2Pipeline.from_pretrained(request['model'], transformer=None, connectors=None, vae=None,
+                                        audio_vae=None, vocoder=None, text_encoder=None, torch_dtype=torch.bfloat16)
+    text.text_encoder = gemma_hidden(torch)(cache, torch.device('cuda', 1))
+    KEPT['encoder'] = text
+    metrics['timings']['text_encoder_load_seconds'] = time.perf_counter() - started
+    gc.collect()
+    return text
+
+
+def encode_kept(request, torch, metrics, ram=None):
+    """The prompt through the 4-bit Gemma the kept worker holds on the second card (loaded on the first video)."""
+    device = torch.device('cuda', 1)
+    load_kept_encoder(request, torch, metrics)
+    emit('encoder_compute_start')
+    started = time.perf_counter()
+    with torch.inference_mode():
+        positive, mask, _, _ = KEPT['encoder'].encode_prompt(request['prompt'], do_classifier_free_guidance=False,
+                                                             device=device)
+    metrics['timings']['encode_seconds'] = time.perf_counter() - started
+    metrics['text_encoder'] = dict(kind='gemma3-12b-nf4', card=torch.cuda.get_device_name(device),
+                                   held_bytes=torch.cuda.memory_allocated(device))
+    emit('encoder_complete')
+    if ram is not None:
+        ram.mark('after_encode')
+    return positive.cpu(), mask.cpu()
 
 
 def encode(request, torch, metrics, ram=None):
@@ -128,6 +304,13 @@ def encode_here(request, out):
     timings['encode_seconds'] = time.perf_counter() - started
     torch.save(dict(positive=positive.cpu(), mask=mask.cpu(), timings=timings), out)
     emit('encoder_complete')
+
+
+def pin_in_place(module):
+    """Move a module's CPU weights to pinned (page-locked) memory one tensor at a time, freeing each original."""
+    for tensor in [*module.parameters(), *module.buffers()]:
+        if tensor.device.type == 'cpu' and not tensor.is_pinned():
+            tensor.data = tensor.data.pin_memory()
 
 
 def load_transformer_fp8(folder, torch):
@@ -239,6 +422,12 @@ def load(request, torch, device, metrics, ram=None, second=None):
     streamed = blocks[:len(blocks) - len(resident)]
     pipe.transformer.transformer_blocks = torch.nn.ModuleList(streamed)
     # One block at a time: diffusers streams with use_stream only one block per group.
+    # Not low_cpu_mem_usage: that pins a new copy of each block on every transfer and PyTorch caches the pinned
+    # buffers (measured: a kept worker grew to 58 GB committed, against 49 GB with one pinned copy made up front).
+    # The streamed blocks are pinned in place first, a weight at a time: diffusers keeps a weight already pinned, and
+    # otherwise makes a pinned copy of every block while the originals stay until the first video (+17.5 GB at load).
+    for block in streamed:
+        pin_in_place(block)
     pipe.transformer.enable_group_offload(onload_device=device, offload_device=torch.device('cpu'),
                                           offload_type='block_level', num_blocks_per_group=1, use_stream=True)
     if resident:
@@ -260,6 +449,56 @@ def load(request, torch, device, metrics, ram=None, second=None):
     pipe.vae.use_framewise_decoding = True
     metrics['timings']['load_seconds'] = time.perf_counter() - started
     return pipe
+
+
+# --serve keeps the loaded video model here between videos (ltx_resident); one-shot runs never fill it.
+KEPT = {}
+
+
+def pipeline(request, torch, device, metrics, ram, second, keep, count=True):
+    """The pipeline for this request: the kept one when it fits, else a fresh load (kept when ``keep``)."""
+    from diffusers import LTX2ImageToVideoPipeline, LTX2Pipeline
+    kind = LTX2ImageToVideoPipeline if request.get('image') else LTX2Pipeline
+    key = (str(request['model']), None if second is None else str(second))
+    pipe = KEPT.get('pipe') if KEPT.get('key') == key else None
+    if pipe is not None and KEPT.get('resident') and second_card_reserve(request) > KEPT['reserve']:
+        # A larger video needs more room for its work on the second card than the kept placement left: place again.
+        # (Measuring the card again is no test: what the last video left cached reads as a little less free memory.)
+        pipe = None
+    if pipe is None:
+        drop_kept(torch, keep_encoder=True)
+        pipe = load(request, torch, device, metrics, ram, second)
+        if keep:
+            placed = metrics.get('second_gpu') or {}
+            KEPT.update(key=key, pipe=pipe, resident=placed.get('resident_blocks', 0),
+                        reserve=second_card_reserve(request),
+                        block_bytes=placed.get('block_bytes', 0), second_gpu=dict(placed), videos=0)
+        hit = False
+    else:
+        metrics['timings']['load_seconds'] = 0.
+        if KEPT.get('second_gpu'):
+            metrics['second_gpu'] = dict(KEPT['second_gpu'])
+        hit = True
+    if type(pipe) is not kind:
+        pipe = kind(**pipe.components)
+        if keep:
+            KEPT['pipe'] = pipe
+    if keep and count:
+        KEPT['videos'] = KEPT.get('videos', 0) + 1
+        metrics['kept'] = dict(reused=hit, video=KEPT['videos'])
+    return pipe, hit
+
+
+def drop_kept(torch, keep_encoder=False):
+    encoder = KEPT.get('encoder') if keep_encoder else None
+    if KEPT:
+        KEPT.clear()
+        if encoder is not None:
+            KEPT['encoder'] = encoder
+        gc.collect()
+        for index in range(torch.cuda.device_count()):
+            with torch.cuda.device(index):
+                torch.cuda.empty_cache()
 
 
 def stereo_at(audio, rate):
@@ -312,7 +551,7 @@ def write_mp4(frames, path, audio=None):
     os.replace(partial, path)
 
 
-def generate(request):
+def generate(request, keep=False):
     import torch
     started = time.perf_counter()
     output = Path(request['output'])
@@ -340,17 +579,30 @@ def generate(request):
 
         metrics['phase'] = 'encode'
         save(request['metrics'], metrics)
-        positive, mask = encode(request, torch, metrics, ram)
+        kept_encoder = encoder_choice(request, torch, keep) == '4bit'
+        if kept_encoder:
+            ensure_encoder_cache(request, metrics)  # once, before the video model takes memory
+        else:
+            # The bf16 text encoder (23 GB) runs in its own process before the video model is read: both do not fit.
+            metrics['text_encoder'] = dict(kind='gemma3-12b-bf16', process='separate')
+            positive, mask = encode(request, torch, metrics, ram)
 
         metrics['phase'] = 'load'
         save(request['metrics'], metrics)
         second = None
-        if request.get('second_gpu') and torch.cuda.device_count() > 1:
+        # With the text encoder kept there, the second card holds no transformer blocks.
+        if request.get('second_gpu') and torch.cuda.device_count() > 1 and not kept_encoder:
             second = torch.device('cuda', 1)
             torch.cuda.reset_peak_memory_stats(second)
-        pipe = load(request, torch, device, metrics, ram, second)
+        pipe, hit = pipeline(request, torch, device, metrics, ram, second, keep)
+        if kept_encoder:
+            # The kept 4-bit encoder loads after the video model: reading the video model is the memory peak, and
+            # loading the encoder leaves about 7 GB committed beyond its weights (measured), so not both at once.
+            metrics['phase'] = 'encode'
+            save(request['metrics'], metrics)
+            positive, mask = encode_kept(request, torch, metrics, ram)
         ram.mark('after_load')
-        emit('loaded', seconds=metrics['timings']['load_seconds'], resident_cache_hit=False,
+        emit('loaded', seconds=metrics['timings']['load_seconds'], resident_cache_hit=hit,
              total=request['steps'], completed_steps=0)
 
         metrics['phase'] = 'sample'
@@ -404,7 +656,9 @@ def generate(request):
         sound = None if request.get('audio') == 'none' else audio[0].float().cpu().numpy()
         del pipe, video, audio
         gc.collect()
-        torch.cuda.empty_cache()
+        for index in range(torch.cuda.device_count()):
+            with torch.cuda.device(index):
+                torch.cuda.empty_cache()
 
         import numpy as np
         emit('decode_phase', phase='Saving MP4 and sound' if sound is not None else 'Saving MP4')
@@ -416,6 +670,7 @@ def generate(request):
         metrics.update(success=True, phase='complete', output=str(output), audio=request.get('audio', 'generated'),
                        audio_source_rate=rate, seconds=request['frames'] / 24)
     except BaseException as error:
+        drop_kept(torch)  # a failed or cancelled run leaves nothing half-used behind
         metrics['error'] = repr(error)
         from .adaptive import classify_failure
         try:
@@ -452,17 +707,97 @@ def generate(request):
         save(request['metrics'], metrics)
 
 
+def preload(request):
+    """A kept worker loads what the next video needs before it is asked for (the Create panel's warm-up,
+    ltx_resident.Kept.preload): the ready-made text encoder and the video model. Generates nothing."""
+    import torch
+    started = time.perf_counter()
+    metrics = {'timings': {}}
+    emit('preload_start')
+    try:
+        device = torch.device('cuda')
+        kept_encoder = encoder_choice(request, torch, True) == '4bit'
+        if kept_encoder:
+            ensure_encoder_cache(request, metrics)
+        second = None
+        if request.get('second_gpu') and torch.cuda.device_count() > 1 and not kept_encoder:
+            second = torch.device('cuda', 1)
+        pipeline(request, torch, device, metrics, None, second, True, count=False)
+        if kept_encoder:
+            load_kept_encoder(request, torch, metrics)
+    except BaseException:
+        drop_kept(torch)
+        raise
+    emit('preload_complete', seconds=time.perf_counter() - started, **metrics['timings'])
+
+
+def serve():
+    """--serve: run requests from stdin (one JSON line each: request, log) and keep the video model between them.
+
+    Each video's output goes to its own log (file descriptors 1 and 2 point there while it runs, so the text-encoding
+    child and native code write there too); the answer, one JSON line, goes back on the original stdout. Each video
+    holds the installation lock while it runs, as a one-shot worker does; between videos the worker holds none. A
+    failed video ends the worker, so nothing half-used is ever kept. ltx_resident (in ComfyUI) owns this process."""
+    from .locking import runtime_lock
+    from .processes import worker_signals
+    answers = os.fdopen(os.dup(1), 'w', encoding='utf-8', buffering=1)
+    with worker_signals():
+        for line in sys.stdin:
+            command = json.loads(line)
+            if command.get('stop'):
+                break
+            request = json.loads(Path(command['request']).read_text(encoding='utf-8'))
+            sys.stdout.flush()
+            sys.stderr.flush()
+            saved = os.dup(1), os.dup(2)
+            ok = False
+            with open(command['log'], 'ab', buffering=0) as log:
+                os.dup2(log.fileno(), 1)
+                os.dup2(log.fileno(), 2)
+                try:
+                    with runtime_lock():
+                        if command.get('preload'):
+                            preload(request)
+                        else:
+                            generate(request, keep=True)
+                    ok = True
+                except BaseException:  # noqa: BLE001 -- the run's own report holds the failure
+                    import traceback
+                    traceback.print_exc()
+                finally:
+                    sys.stdout.flush()
+                    sys.stderr.flush()
+                    os.dup2(saved[0], 1)
+                    os.dup2(saved[1], 2)
+                    for item in saved:
+                        os.close(item)
+            answers.write(json.dumps(dict(request=command['request'], ok=ok, kept=bool(KEPT))) + chr(10))
+            if not ok:
+                break
+
+
 def main():
     from .locking import runtime_lock
     from .processes import worker_signals
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--request', required=True)
+    parser.add_argument('--request')
+    parser.add_argument('--serve', action='store_true', help='Keep the video model between requests from stdin')
     parser.add_argument('--encode-to', help=argparse.SUPPRESS)  # internal: the text-encoding child
+    parser.add_argument('--build-encoder-cache', action='store_true', help=argparse.SUPPRESS)  # internal: once
     args = parser.parse_args()
+    if args.serve:
+        serve()
+        return
+    if not args.request:
+        parser.error('--request or --serve is needed')
     request = json.loads(Path(args.request).read_text(encoding='utf-8'))
     if args.encode_to:
         with worker_signals():
             encode_here(request, args.encode_to)
+        return
+    if args.build_encoder_cache:
+        with worker_signals():
+            build_encoder_cache(request)
         return
     with worker_signals(), runtime_lock():
         generate(request)

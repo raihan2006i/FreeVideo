@@ -139,9 +139,11 @@ class VideoWarmer:
                 or value.get('mode', 'eager') not in MODES):
             raise ValueError('invalid_request')
         level, mode = value.get('level', 'light'), value.get('mode', 'eager')
-        from .video_model import current, open_mode
+        from .video_model import current, ltx_mode, open_mode
         if open_mode():
             # An open model loads in its own engine; nothing of the H3 model is read ahead or preloaded.
+            if ltx_mode() and origin == 'page':
+                return ltx_warm(self.busy, level, mode)
             return skipped(current())
         from .resident_process import OWNER
         try:
@@ -454,6 +456,20 @@ class VideoWarmer:
 WARMER = None
 
 
+def ltx_warm(busy, level, mode):
+    """LTX mode: the kept LTX worker loads its models while the prompt is written (ltx_bridge.warm)."""
+    try:
+        if busy():
+            return skipped('busy')
+    except Exception:
+        return skipped('busy')
+    try:
+        from .ltx_bridge import warm
+        return warm(level, mode)
+    except (OSError, ValueError, RuntimeError):
+        return skipped('pack_missing')
+
+
 def lease_held():
     """True while this engine's video warm-up holds the installation lease: a starting video stops it next
     (background_compile.BackgroundCompile.stop)."""
@@ -471,6 +487,12 @@ def warmer(installation=None, busy=None):
 def stop(join=None, cancelled=None, on_wait=None):
     """Stop the warm-up for a task that starts; a video passes its geometry as ``join``, and ``on_wait``, called once
     when it starts to wait for the preload under way (see VideoWarmer.stop)."""
+    if join is None:
+        from .video_model import ltx_mode
+        if ltx_mode():
+            # Another task (a picture) starts: an LTX preload no video waits for gives its memory back.
+            from .ltx_resident import KEPT
+            KEPT.cancel_preload()
     if WARMER is not None:
         return WARMER.stop(join=join, cancelled=cancelled, on_wait=on_wait)
     return dict(warm='cancelled')
