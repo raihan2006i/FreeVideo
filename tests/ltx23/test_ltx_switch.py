@@ -686,6 +686,27 @@ class Klein(unittest.TestCase):
                                       qwen='qwen-image-2.1-turbo'))
 
 
+    def test_ai_views_keep_their_words(self):
+        # The card dialog keeps the AI views' words as the card's description when it has none (cast_library.js).
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        code = ("const m = await import(%s); const states = [];"
+                "const client = {castViews: async () => [{view: 'front', width: 832, height: 1472}],"
+                " info: async () => ({models: [{id: 'flux2-klein-4b', ready: true}]}), generate: () => new Promise(() => {}),"
+                " status: async () => ({}), cancel: async () => {}};"
+                "const g = m.createCastGenerator({client, onChange: s => states.push(s)});"
+                "g.start('a woman with red hair', {source: 'ai'}); await new Promise(r => setTimeout(r, 50));"
+                "console.log(JSON.stringify(g.state().description)); process.exit(0);"
+                ) % json.dumps((PACKAGE.parent / 'web' / 'cast_generate.js').as_uri())
+        result = json.loads(subprocess.run([node, '--input-type=module', '-e', code], capture_output=True, text=True,
+                                           check=True).stdout)
+        self.assertEqual(result, 'a woman with red hair')
+
+
 if __name__ == '__main__':
     unittest.main()
 

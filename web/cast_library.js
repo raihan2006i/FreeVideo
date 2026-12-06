@@ -603,7 +603,9 @@ export function createCastLibrary({api, text, viewURL, uploadOne, onChange = () 
                 if (closed) return;
                 const sound = await voiceBody();
                 if (closed) return;
-                const body = {name: name.value.trim(), ...(CARDS ? {description: about.value.trim() || null} : {}), images, ...(scene && pickedLoras ? {loras: pickedLoras} : {}), ...sound};
+                // LTX-2.3 mode: a video sees a card through its description; views made with AI give theirs when it is empty.
+                const madeFrom = keyOf(active) === 'ai' ? makerStates.ai?.description || '' : '';
+                const body = {name: name.value.trim(), ...(CARDS ? {description: about.value.trim() || madeFrom.slice(0, 1000) || null} : {}), images, ...(scene && pickedLoras ? {loras: pickedLoras} : {}), ...sound};
                 await value(await (id ? agentSend(api, 'PATCH', path(id), {revision, ...body})
                     : agentPost(api, '/freevideo/agent/cast', {kind, ...body})), {voice: !!sound.voice});
                 maker?.markSaved?.();

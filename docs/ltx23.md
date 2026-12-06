@@ -269,7 +269,7 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/agent/mcp.py` | the instructions, tool list and guide title in LTX wording when the status says `ltx23` (`open_words`) |
 | `freevideo_engine/lora_triggers.py` | in LTX mode, trigger words for LoRAs in the `ltx23` folder |
 | `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice, the LoRA tray, cards and @, and lengths over 10 s (made in parts) |
-| `web/cast_library.js` | in LTX mode a card has a description box, the photo and AI makers need klein installed, and scenes get no picture LoRAs |
+| `web/cast_library.js` | in LTX mode a card has a description box (views made with AI give their words when it is empty), the photo and AI makers need klein installed, and scenes get no picture LoRAs |
 | `web/cast_generate.js`, `cast_photo.js` | klein (listed only in LTX mode) makes every view; klein installed counts as the picture models being there; no LoRA picker |
 | `freevideo_engine/image_gen/service.py` | LTX mode lists klein (`wan_license_rows`), refuses it in other modes, gives a picture that names no model to klein, and plans it in its worker like MOSS |
 | `freevideo_engine/image_gen/image_model.py`, `worker.py` | `known()` accepts klein in LTX mode only and the default choice is klein there; klein's sizes (MOSS-Image's); the worker's runner for it |

@@ -432,8 +432,10 @@ export function mountCastPhoto({container, api, text, viewURL, onState = () => {
         rest.hidden = !faceChanged || running || !state.pictures.slice(1).some(row => row.file && !row.own); rest.disabled = running;
         const count = state.pictures.filter(r => r.file).length, fraction = running && state.current >= 0 ? state.pictures[state.current]?.fraction || 0 : 0;
         const progress = generator.done() ? 1 : (count + fraction) / make.length;
-        const summary = JSON.stringify([running, finished, Math.round(progress * 100)]);
-        if (summary !== last) { last = summary; onState({busy: running, progress, done: finished}); }
+        // ai: the words the views were made from, which LTX-2.3 mode's card keeps as its description when it has none.
+        const description = ai ? String(state.description || '').trim() : '';
+        const summary = JSON.stringify([running, finished, Math.round(progress * 100), description]);
+        if (summary !== last) { last = summary; onState({busy: running, progress, done: finished, ...(ai ? {description} : {})}); }
     }
     field?.addEventListener('input', () => { if (attention) attention = ''; render(); });
     async function referenceOf(record) {
