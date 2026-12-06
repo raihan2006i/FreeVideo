@@ -1,5 +1,5 @@
 import { KEYFRAMES, WAN, CARDS } from './video_engine.js';
-import { firstFrameButton, withCardWords } from './ltx_cards.js';
+import { firstFrameButton, withCardWords, renameMentions } from './ltx_cards.js';
 import { setTip } from './tip_words.js';
 import { cutTip } from './cut_tip.js';
 import './has_mirror.js';
@@ -282,11 +282,12 @@ function mediaPanel(node, mount = null) {
     const update = rows => { serialized.value = JSON.stringify(rows); node.graph?.change(); pinSoon(); window.dispatchEvent(new CustomEvent('freevideo-media', {detail: node.id})); };
     const changed = event => { if (String(event.detail) === String(node.id)) render(); };
     window.addEventListener('freevideo-media', changed);
-    // LTX-2.3 mode: a card edited after its @ mention gives the prompt its new description (ltx_cards.js withCardWords).
+    // LTX-2.3 mode: a card edited after its @ mention gives the prompt its new description, and a renamed one its new
+    // @name (ltx_cards.js withCardWords, renameMentions).
     const cardLibrary = row => row.cast.setting ? places : row.cast.prop ? props : cast;
     const cardsEdited = async () => {
-        const rows = await withCardWords(read(), cardLibrary).catch(() => null);
-        if (rows) update(rows);
+        const before = read(), rows = await withCardWords(before, cardLibrary).catch(() => null);
+        if (rows) { update(rows); renameMentions(node, before, rows); }
     };
     if (CARDS) window.addEventListener('freevideo-cast-changed', cardsEdited);
     // The video this panel feeds: its canvas is the natural shape for a keyframe crop.

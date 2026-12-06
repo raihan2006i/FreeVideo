@@ -3,6 +3,9 @@
 // card's picture row offers "Use as first frame" in place of the role menu: the card's best whole picture is added as the
 // first frame (replacing one already chosen) and the card stays in the list, so its words stay in the prompt.
 
+import { castInRows, mentionRanges } from './cast_mention.js';
+import { mediaNodeOf } from './prompt_references.js';
+
 const IMAGE = /\.(png|jpe?g|webp|bmp|tiff?)$/i;
 // A whole view first: a first frame shows the person in the scene, not a close-up of the face.
 const ORDER = ['front', 'three_quarter', 'face'];
@@ -64,20 +67,68 @@ export function readablePrompt(text) {
     return scene ? capital(scene) : text;
 }
 
-// The media list with each card row's description as the card has it now, or null when nothing changed. A card mentioned
-// before it was edited keeps its old words in the list (the @ mention copies them), and in LTX-2.3 mode the words are all
-// the prompt gets of a card. The name stays: the prompt's @name is matched against it. `library(row)` is as for firstFrameButton; a card it cannot read is left as is.
+// The media list with each card row's name and description as the card has it now, or null when nothing changed. A card
+// mentioned before it was edited keeps its old words in the list (the @ mention copies them), and in LTX-2.3 mode the
+// words are all the prompt gets of a card. A renamed card's @ handle follows its name ("name (2)" when another card in the
+// list goes by it); renamedMentions writes the new handles into the prompt. `library(row)` is as for firstFrameButton; a
+// card it cannot read is left as is.
 export async function withCardWords(rows, library) {
-    let changed = false;
-    const result = await Promise.all(rows.map(async row => {
-        if (!row?.cast?.id) return row;
-        let card = null;
-        try { card = await library(row)?.get(row.cast.id); } catch { return row; }
-        if (!card) return row;
-        const description = card.description || '';
-        if (description === (row.cast.description || '')) return row;
-        changed = true;
-        return {...row, cast: {...row.cast, description}};
+    const cards = new Map();
+    await Promise.all([...new Set(rows.filter(row => row?.cast?.id).map(row => row.cast.id))].map(async id => {
+        const row = rows.find(other => other?.cast?.id === id);
+        try { const card = await library(row)?.get(id); if (card) cards.set(id, card); } catch { /* left as is */ }
     }));
+    const handles = new Map(), taken = new Set();
+    for (const person of castInRows(rows)) if (!cards.has(person.id) || cards.get(person.id).name === person.name) taken.add(person.handle);
+    let changed = false;
+    const result = rows.map(row => {
+        const card = row?.cast?.id ? cards.get(row.cast.id) : null;
+        if (!card) return row;
+        const description = card.description || '', name = card.name || row.cast.name;
+        if (description === (row.cast.description || '') && name === row.cast.name) return row;
+        changed = true;
+        const cast = {...row.cast, description, name};
+        if (name !== row.cast.name) {
+            if (!handles.has(card.id)) {
+                let handle = name, number = 1;
+                while (taken.has(handle)) handle = `${name} (${++number})`;
+                taken.add(handle); handles.set(card.id, handle);
+            }
+            delete cast.handle;
+            if (handles.get(card.id) !== name) cast.handle = handles.get(card.id);
+        }
+        return {...row, cast};
+    });
     return changed ? result : null;
+}
+
+// `text` with each @handle of a card whose handle changed between the media lists `before` and `after` written anew.
+export function renamedMentions(text, before, after) {
+    const now = new Map(castInRows(after).map(person => [person.id, person.handle]));
+    const people = castInRows(before);
+    let result = '', at = 0;
+    for (const range of mentionRanges(String(text ?? ''), people)) {
+        const person = people.find(other => other.handle === range.name), handle = person && now.get(person.id);
+        if (!handle || handle === range.name) continue;
+        result += text.slice(at, range.start) + '@' + handle;
+        at = range.end;
+    }
+    return at ? result + text.slice(at) : text;
+}
+
+// After the cards in `before` became `after` in the media node's list: each prompt the node feeds, and its saved
+// versions, calls renamed cards by their new handles.
+export function renameMentions(mediaNode, before, after) {
+    for (const node of mediaNode?.graph?._nodes || mediaNode?.graph?.nodes || []) {
+        const prompt = node.widgets?.find(widget => widget.name === 'text');
+        if (!prompt || mediaNodeOf(node) !== mediaNode) continue;
+        const versions = node.properties?.freevideo_prompt_versions;
+        for (const side of ['original', 'rewritten']) {
+            if (typeof versions?.[side] === 'string') versions[side] = renamedMentions(versions[side], before, after);
+        }
+        const value = renamedMentions(prompt.value, before, after);
+        if (value === prompt.value) continue;
+        prompt.value = value; prompt.callback?.(value); node.graph?.change?.();
+        window.dispatchEvent(new CustomEvent('freevideo-reference-prompt', {detail: node.id}));
+    }
 }

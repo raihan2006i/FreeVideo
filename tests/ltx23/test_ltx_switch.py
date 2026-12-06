@@ -383,6 +383,7 @@ class Cards(unittest.TestCase):
         if not node:
             self.skipTest('node is not installed')
         script = (PACKAGE.parent / 'web' / 'ltx_cards.js').read_text(encoding='utf-8')
+        script = '\n'.join(line for line in script.split('\n') if not line.startswith('import '))
         code = script.split('// The button a card')[0].replace('export ', '') + '\nconsole.log(JSON.stringify(%s))' % (
             '[firstFramePicture({images: [{label: "sheet", media: {file: "s.png"}}, {label: "face", media: {file: "f.png"}},'
             ' {label: "front", media: {file: "w.png"}}]}), firstFramePicture({images: [{label: "face", media: {file: "f.png"}}]}),'
@@ -401,7 +402,8 @@ class Cards(unittest.TestCase):
         if not node:
             self.skipTest('node is not installed')
         script = (PACKAGE.parent / 'web' / 'ltx_cards.js').read_text(encoding='utf-8')
-        code = script.split('// The media list with each card')[1].split('\n', 1)[1].replace('export ', '') + (
+        mention = (PACKAGE.parent / 'web' / 'cast_mention.js').read_text(encoding='utf-8')
+        code = mention.replace('export ', '') + script.split('// The media list with each card')[1].split('\n', 1)[1].replace('export ', '') + (
             '\nconst cards = {c1: {name: "Sam", description: "a man in a blazer"}, c2: {name: "Bo", description: ""}};'
             '\nconst library = () => ({get: async id => { if (!cards[id]) throw new Error("gone"); return cards[id]; }});'
             '\nconst rows = [{file: "a.png", role: "reference", cast: {id: "c1", name: "Sam", description: ""}},'
@@ -412,6 +414,38 @@ class Cards(unittest.TestCase):
         self.assertEqual(result, [[{'file': 'a.png', 'role': 'reference', 'cast': {'id': 'c1', 'name': 'Sam', 'description': 'a man in a blazer'}},
                                    {'file': 'b.png', 'role': 'reference', 'cast': {'id': 'c3', 'name': 'Al'}},
                                    {'file': 'f.png', 'role': 'first'}], None])
+
+    def test_renamed_card_renames_its_mentions(self):
+        # A card renamed after its @ mention: the rows take the new name, and the prompt's @Photo Test becomes @Daniel,
+        # or "@Daniel (2)" when another card in the list is already Daniel.
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        script = (PACKAGE.parent / 'web' / 'ltx_cards.js').read_text(encoding='utf-8')
+        mention = (PACKAGE.parent / 'web' / 'cast_mention.js').read_text(encoding='utf-8')
+        code = mention.replace('export ', '') + script.split('// The media list with each card')[1].split('\n', 1)[1].replace('export ', '') + (
+            '\nconst cards = {c1: {name: "Daniel", description: "a man"}, c2: {name: "Daniel", description: "a boy"},'
+            ' c3: {name: "Mia", description: "a woman"}};'
+            '\nconst library = () => ({get: async id => cards[id]});'
+            '\nconst alone = [{file: "a.png", role: "reference", cast: {id: "c1", name: "Photo Test", description: "a man"}},'
+            ' {file: "a2.png", role: "reference", cast: {id: "c1", name: "Photo Test", description: "a man"}},'
+            ' {file: "m.png", role: "reference", cast: {id: "c3", name: "Mia", description: "a woman"}}];'
+            '\nconst both = [...alone, {file: "d.png", role: "reference", cast: {id: "c2", name: "Daniel", description: "a boy"}}];'
+            '\nconst text = "@Photo Test waves at @Mia. Photo Test smiles. @Daniel runs.";'
+            '\nPromise.all([withCardWords(alone, library), withCardWords(both, library)]).then(([one, two]) => console.log('
+            'JSON.stringify([one.map(row => row.cast), renamedMentions(text, alone, one), renamedMentions(text, both, two),'
+            ' renamedMentions("No mention.", alone, one)])));')
+        result = json.loads(subprocess.run([node, '-e', code], capture_output=True, text=True, check=True).stdout)
+        rows, alone, both, plain = result
+        self.assertEqual(rows, [{'id': 'c1', 'name': 'Daniel', 'description': 'a man'}] * 2
+                         + [{'id': 'c3', 'name': 'Mia', 'description': 'a woman'}])
+        # The words "Photo Test" outside a mention are the user's own and stay.
+        self.assertEqual(alone, '@Daniel waves at @Mia. Photo Test smiles. @Daniel runs.')
+        self.assertEqual(both, '@Daniel (2) waves at @Mia. Photo Test smiles. @Daniel runs.')
+        self.assertEqual(plain, 'No mention.')
 
     def test_title_of_a_card_prompt(self):
         # The library's title for a work: the scene's words, not "subject_definitions: <Su…".
