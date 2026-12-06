@@ -804,15 +804,28 @@ class CardFrame(unittest.TestCase):
             self.assertNotIn('gulls', words)
 
     def test_still_moment_replaces_the_shot(self):
-        # klein drew a whole shot's moments at once (three hands); the opening still, with each hand placed, is drawn.
+        # klein drew a whole shot's moments at once (three hands, a cup at the mouth and another on the saucer); it
+        # draws the rest pose before the actions, made from a form, with no action verbs and each person named once.
         from freevideo_engine import ltx_card_frame as f
-        chosen = [dict(name='Mia', kind='character')]
-        prompt = 'subject_definitions: <Subject 1> is Mia: a woman.\n\n<Subject 1> sips tea. Sound of rain.'
-        self.assertEqual(f.picture_words(prompt), 'Mia: a woman. Mia sips tea.')
-        words = f.prompt_for('', chosen, still='Mia sits; her left hand rests on the table.')
-        self.assertIn('Mia sits; her left hand rests on the table.', words)
+        chosen = [dict(name='Mia', kind='character', label='front')]
+        prompt = 'subject_definitions: <Subject 1> is Mia: a woman in a green coat.\n\n<Subject 1> sips tea. Sound of rain.'
+        self.assertEqual(f.picture_words(prompt), 'Mia: a woman in a green coat. Mia sips tea.')
+        self.assertEqual(f.picture_words(prompt, cards=False), 'Mia sips tea.')
+        self.assertEqual(f.descriptions(prompt), {'Mia': 'a woman in a green coat'})
+        form = dict(place='a kitchen', things='a cup of tea on the table', others='nobody',
+                    people=[dict(name='Mia', pose='sitting at the table', expression='calm', hands='on the table',
+                                 holds='nothing')])
+        still = f.still_sentence(form, f.descriptions(prompt))
+        self.assertEqual(still, 'The place: a kitchen. In the scene: a cup of tea on the table. Mia (a woman in a green '
+                                'coat): sitting at the table, calm, hands on the table. Mia is alone in the foreground.')
+        self.assertEqual(still.count('Mia ('), 1)
+        words = f.prompt_for('', chosen, still=still)
         self.assertNotIn('sips', words)
-        self.assertIn('each of their two hands', f.STILL)
+        self.assertIn('A still moment', words)
+        with_friend = f.still_sentence(dict(form, others='a passing friend'))
+        self.assertIn('Also there: a passing friend, who looks nothing like Mia.', with_friend)
+        self.assertEqual(f.still_sentence(dict(form, people=[])), '')
+        self.assertEqual(f.still_sentence('not a form'), '')
 
     def test_drawing_size(self):
         from freevideo_engine.ltx_card_frame import drawing_size

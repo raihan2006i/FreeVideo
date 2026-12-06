@@ -32,8 +32,9 @@ export function firstFrameButton({row, rows, update, library, text, message}) {
     Object.assign(use.style, {display: 'block', flex: '1', minWidth: '0', height: '32px', padding: '0 8px', border: '0', borderRadius: '0', color: 'inherit',
         font: 'inherit', fontSize: '12px', fontWeight: '600', textAlign: 'left', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
         cursor: 'pointer', background: 'linear-gradient(to top,rgb(0 0 0 / .62),rgb(0 0 0 / .38) 70%,transparent)'});
-    const tip = text('LTX-2.3 uses this card\'s name and description, not its pictures. Start the video from the card\'s picture instead.',
-        'LTX-2.3 只用这张卡片的名字和描述，不用它的图片。可改为让视频从卡片的图片开始。');
+    // Without a first frame of its own, a video with cards starts from one klein draws (ltx_card_frame).
+    const tip = text('Without a first frame of your own, FLUX.2 [klein] draws one with this card\'s person in the scene, and LTX-2.3 starts from it. Choose this to start from the card\'s picture as it is.',
+        '没有自选首帧时，FLUX.2 [klein] 会画一张有这张卡片人物的场景作为首帧，LTX-2.3 从它开始。选这个则直接从卡片的图片开始。');
     use.title = tip; use.dataset.fvTipName = text('Use as first frame', '用作首帧'); use.dataset.fvTipUse = tip;
     use.onclick = async () => {
         use.disabled = true;

@@ -88,8 +88,9 @@ LoRAs from other people come with their own licences, usually the LTX-2 Communit
 
 In the Create panel, @-mention a character, scene or prop from the library as in H3 mode. LTX-2.3 takes no reference
 pictures or voices, so the card's name and description go into the prompt as plain sentences ("Maya: a woman with
-short red hair. Maya waves …") and its pictures and voice clip are not used. Write how the person looks and what they
-wear in the card's **Description** box: in LTX mode those words are all the video gets of the card.
+short red hair. Maya waves …"); its voice clip is not used, and its pictures reach the video only through a first
+frame (the one klein draws, below, or the card's own picture). Write how the person looks and what they wear in the
+card's **Description** box: LTX-2.3 reads those words for the whole video.
 A character saved with the box empty gets words anyway: views made with AI give theirs, and a card made from a photo
 or uploaded pictures is described from its face and front views by the prompt model (Qwen3-VL-4B, Apache-2.0, about
 15 s, `web/cast_describe.js`); words naming something absent ("no glasses") are cut, since naming it makes it drawn. A card edited after
@@ -106,14 +107,21 @@ cards the prompt names are used (a card's rows stay in the media list after its 
 pictures are read from the card, so its front view is used even when the mention brought only its sheet and face.
 klein is told anyone else in the picture is a different person: without it a "passing friend" got the card's face.
 klein gets the shot's opening moment, not the whole shot: given "sits, sips an espresso and smiles" it drew several of
-those moments at once, a hand holding the cup at the mouth and two more on the table (three hands on two of three
-seeds), and LTX-2.3 kept them. klein's own text encoder (Qwen3-4B, part of klein, so nothing more to download) first
-writes the opening still, saying where each person's two hands are (about 10 s); on the same three seeds every frame then
-had two hands, and the video too. A cup can still be drawn twice (one in the hand, one on the saucer). The words klein
-drew from are saved beside the frame (`card-first-frame.txt`).
+those moments at once, a hand holding the cup at the mouth and two more on the table, and LTX-2.3 kept them. Free words
+for that moment were not enough ("sipping an espresso ... his right hand holding the cup on its saucer" gave a cup at the
+mouth and another on the saucer, and the video drank from both). So klein's own text encoder (Qwen3-4B, part of klein,
+nothing more to download) fills in a form for the rest pose a moment before the actions: the place, the things the
+actions will use and where they are, and for each named person their pose, expression, where both hands are and the
+one thing they hold; nobody is drinking or handing over yet. klein's sentence is made from the form, without action
+verbs, each person named once beside their card's description (named twice, klein drew two of them), and the shot's
+unnamed people are kept ("a passing friend, who looks nothing like ..."). On the same three seeds every frame then had
+one cup on its saucer and two hands on the table, and in the video the person picked the cup up and drank. Telling klein
+which reference is the whole figure and which the face made it draw a split picture, so it is not done. A person can
+still get a look-alike beside them on some seeds. The words klein drew from are saved beside the frame
+(`card-first-frame.txt`).
 It runs in its own short process after the kept video model gives the card back, so the video model loads again
 afterwards. On the RTX 3060 a 5 s Light video took about 340 s, of which about 60 s is the frame (11 s loading klein,
-8-10 s writing the still, 35 s drawing at 1440 × 816). The frame is `card-first-frame.png` in the run's folder and comfy-request.json's
+10-15 s filling in the form, 35-50 s drawing at 1440 × 816). The frame is `card-first-frame.png` in the run's folder and comfy-request.json's
 `card_frame` lists the pictures used. If klein fails the video is made from the words alone, as before, and
 `card_frame` says why. Not used for a continued part (Extend, and a long video's later parts), or with
 `FREEVIDEO_LTX_CARD_FRAME=0`.

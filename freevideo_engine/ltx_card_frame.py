@@ -134,9 +134,26 @@ def pick(rows, output_directory, prompt=''):
     return (wholes + places[:1] + faces + props)[:MAX_IMAGES]
 
 
-def picture_words(prompt):
-    """The video's picture description: LTX's flattened prompt without its sound."""
+def descriptions(prompt):
+    """{name: description} of the cards defined at the head of the prompt (ltx_cast)."""
+    from .ltx_cast import definitions, split
+    head = split(prompt or '')[0]
+    found = {}
+    for sentence in definitions(head)[1] if head else ():
+        name, colon, description = sentence.partition(': ')
+        if colon and name.strip() and description.strip(' .'):
+            found[name.strip()] = description.strip(' .')
+    return found
+
+
+def picture_words(prompt, cards=True):
+    """The video's picture description: LTX's flattened prompt without its sound, and without the cards' descriptions
+    when `cards` is false (the still form is written from the shot alone: given them, it listed a person's clothes as
+    things lying about the scene)."""
     from .ltx_prompt import flatten
+    if not cards:
+        from .ltx_cast import plain
+        prompt = plain(prompt or '')[1]
     text = re.split(r'\s(?:Sound|Music):', ' ' + flatten(prompt))[0].strip()
     # Sentences about sound ("Sound of rain.") say nothing a picture can show.
     return ' '.join(sentence for sentence in re.split(r'(?<=[.!?])\s+', text)
@@ -144,21 +161,77 @@ def picture_words(prompt):
 
 
 # klein given a whole shot ("sits, sips an espresso and smiles") drew several of its moments at once: a hand holding the
-# cup at the mouth and two more resting on the table. klein's text encoder (Qwen3-4B, Apache-2.0 with klein) first writes
-# the shot's opening moment as one still, naming where each person's two hands are.
-STILL = ('Here is a shot for a video:\n\n{shot}\n\nDescribe the first frame of this shot as one still photograph, the '
-         'moment before the action starts. In two or three sentences say where each named person is, their posture and '
-         'expression, and where each of their two hands is (for example: his left hand rests on the table, his right '
-         'hand holds the cup on its saucer). Call each person by their name exactly as written, and keep their clothes '
-         'as written. Only what is visible in that single moment: no motion, no later events, no sound, no camera '
-         'words. Reply with the description only.')
-# Telling it the actions "have not begun" and "each held object in one place" was worse on the same three seeds: an arm
-# from outside the picture, cups in the air.
-STILL_TOKENS = 220
+# cup at the mouth and two more resting on the table. Free words for the opening moment were not enough: "sipping an
+# espresso ... his right hand holding the cup on its saucer" gave a cup at the mouth and another on the saucer, and the
+# video drank from both. So klein's text encoder (Qwen3-4B, Apache-2.0 with klein) fills in a form for the moment
+# before the actions, a rest pose in which each person holds one thing at most, and the sentence klein reads is made
+# from the form here, with no action verbs in it.
+STILL = ('Here is a shot for a video:\n\n{shot}\n\nThe video starts from a still photo taken a moment before the shot\'s '
+         'actions begin. Describe that photo as JSON with these keys:\n'
+         '"place": a short phrase.\n'
+         '"things": the objects the actions will use and where each one is at that moment, for example "an espresso '
+         'cup on a saucer on the table". Only objects named in the shot; nothing new.\n'
+         '"people": one entry per named person: {{"name": exactly as written, "pose": where they are and their '
+         'posture, "expression": a short phrase, "hands": where both hands are, "holds": the one object in their hands, '
+         'or "nothing"}}.\n'
+         '"others": the people the shot mentions without a name (for example "a passing friend") and where they are, '
+         'or "nobody".\n'
+         'Before the actions, nobody is drinking, eating, opening or handing over yet: a cup to be drunk from is on the '
+         'table and not held; something to be handed over is held by the giver only. Reply with the JSON only.')
+STILL_TOKENS = 400
+NOTHING = ('', 'nothing', 'none', 'no', 'empty', 'null')
 
 
-def still_words(pipe, shot, device='cuda'):
-    """The shot's opening moment in words, written by klein's text encoder; '' when it gives nothing usable."""
+def _phrase(value, limit=160):
+    if isinstance(value, list):
+        value = ', '.join(str(item) for item in value if isinstance(item, (str, int, float)))
+    return ' '.join(str(value).split()).strip(' .,;')[:limit] if isinstance(value, (str, list)) else ''
+
+
+def still_sentence(form, described=None):
+    """klein's sentence for the opening still, from the text encoder's form; '' when the form is not usable. Each
+    person is named once, with their card's description (`described`, {name: words}) beside their pose: named twice
+    ("Photo Test: a young man ... Photo Test: sitting ...") klein drew two of him."""
+    described = {name.lower(): words for name, words in (described or {}).items()}
+    if not isinstance(form, dict) or not isinstance(form.get('people'), list) or not form['people']:
+        return ''
+    parts, names = [], []
+    place, things = _phrase(form.get('place')), _phrase(form.get('things'), 300)
+    if place:
+        parts.append('The place: %s.' % place)
+    if things:
+        parts.append('In the scene: %s.' % things)
+    for person in form['people'][:6]:
+        if not isinstance(person, dict) or not _phrase(person.get('name')):
+            continue
+        details = [_phrase(person.get(key)) for key in ('pose', 'expression', 'hands')]
+        if details[2] and not re.search(r'\bhands?\b', details[2], re.I):
+            details[2] = 'hands ' + details[2]  # "on the table" alone reads as the person on the table
+        holds = _phrase(person.get('holds'))
+        if holds.lower() not in NOTHING:
+            details.append('holding ' + holds)
+        details = [detail for detail in details if detail]
+        name = _phrase(person['name'])
+        about = described.get(name.lower())
+        if details:
+            parts.append('%s%s: %s.' % (name, ' (%s)' % about if about else '', ', '.join(details)))
+            names.append(name)
+    if not names:
+        return ''
+    # A single named person at a cafe table got a twin in the other seat on two of three seeds; the shot's unnamed
+    # people are kept, and with none the person is alone in front.
+    others = _phrase(form.get('others'), 200)
+    if others.lower() not in NOTHING + ('nobody', 'no one', 'none mentioned'):
+        parts.append('Also there: %s, who look%s nothing like %s.' % (others, '' if ' and ' in others else 's',
+                                                                     ' or '.join(names)))
+    elif len(names) == 1:
+        parts.append('%s is alone in the foreground.' % names[0])
+    return ' '.join(parts)
+
+
+def still_words(pipe, shot, described=None, device='cuda'):
+    """The shot's opening moment in words (still_sentence of the form klein's text encoder fills in); '' when it
+    gives nothing usable."""
     import torch
     tokenizer, model = pipe.tokenizer, pipe.text_encoder
     text = tokenizer.apply_chat_template([dict(role='user', content=STILL.format(shot=shot))], tokenize=False,
@@ -168,27 +241,35 @@ def still_words(pipe, shot, device='cuda'):
         out = model.generate(**ids, max_new_tokens=STILL_TOKENS, do_sample=False)
     words = tokenizer.decode(out[0, ids['input_ids'].shape[1]:], skip_special_tokens=True)
     words = re.sub(r'<think>.*?</think>', '', words, flags=re.S)
-    words = ' '.join(words.split())
-    return words[:1500] if len(words) > 20 else ''
+    start, end = words.find('{'), words.rfind('}')
+    try:
+        form = json.loads(words[start:end + 1]) if 0 <= start < end else None
+    except ValueError:
+        form = None
+    return still_sentence(form, described)[:1500]
 
 
 def prompt_for(prompt, chosen, still=None):
-    """klein's words: the shot (or its opening moment, `still`), and which reference picture shows whom."""
+    """klein's words: the shot (or its opening moment, `still`, which carries the cards' descriptions), and which
+    reference picture shows whom."""
     text = still or picture_words(prompt)
     numbers = {}
     for index, entry in enumerate(chosen, 1):
-        numbers.setdefault((entry['name'], entry['kind']), []).append(index)
+        numbers.setdefault((entry['name'], entry['kind']), []).append((index, entry.get('label')))
     lines = []
     for (name, kind), found in numbers.items():
-        where = ' and '.join('image %d' % number for number in found)
+        where = ' and '.join('image %d' % number for number, _ in found)
         if kind == 'setting':
             lines.append('The place is the one in %s.' % where)
         elif kind == 'prop':
             lines.append('%s is the object in %s.' % (name or 'The object', where))
         else:
+            # Saying image 1 is the whole figure and image 2 a close-up of the face made klein draw a split picture
+            # (figure on the left, face on the right) on three seeds of three.
             lines.append('%s is the person in %s, with the same face, hair and clothes.' % (name or 'The person', where))
     people = sum(1 for _, kind in numbers if kind == 'character')
-    acting = ('The people act in the scene as described' if people > 1 else
+    acting = ('A still moment, everything as described' if still else
+              'The people act in the scene as described' if people > 1 else
               'The person acts in the scene as described' if people else 'Everything is as described')
     if people:
         # Without this klein gave the card's face to other people in the scene too (a "passing friend").
@@ -199,7 +280,7 @@ def prompt_for(prompt, chosen, still=None):
 
 def chosen_rows(chosen):
     """What the klein process needs of the chosen pictures to write its words again."""
-    return [dict(name=entry['name'], kind=entry['kind']) for entry in chosen]
+    return [dict(name=entry['name'], kind=entry['kind'], label=entry.get('label')) for entry in chosen]
 
 
 def draw(prompt, rows, shape, seed, run, *, output_directory, python, source, environment, interrupted=None):
@@ -209,7 +290,8 @@ def draw(prompt, rows, shape, seed, run, *, output_directory, python, source, en
         raise RuntimeError('no card pictures')
     width, height = drawing_size(shape['width'], shape['height'])
     out = Path(run) / 'card-first-frame.png'
-    request = dict(prompt=prompt_for(prompt, chosen), shot=picture_words(prompt), chosen=chosen_rows(chosen),
+    request = dict(prompt=prompt_for(prompt, chosen), shot=picture_words(prompt, cards=False),
+                   described=descriptions(prompt), chosen=chosen_rows(chosen),
                    images=[entry['path'] for entry in chosen], width=width,
                    height=height, video_width=shape['width'], video_height=shape['height'], seed=int(seed) % 2 ** 32,
                    output=str(out))
@@ -282,7 +364,7 @@ def main(argv):
     prompt, still = request['prompt'], ''
     if request.get('shot'):
         try:
-            still = still_words(runner.pipe, request['shot'])
+            still = still_words(runner.pipe, request['shot'], request.get('described'))
         except Exception as error:  # noqa: BLE001 - the shot's own words are used instead
             print(json.dumps(dict(event='card_frame_still_failed', error=repr(error)[:300])), flush=True)
         if still:
