@@ -148,6 +148,8 @@ def media(image=False, *, local=False, clip=False, video=False, early=False, tim
         properties['range'] = obj(dict(start_sample=number(0, integer=True), end_sample=number(1, integer=True)),
                                   ('start_sample', 'end_sample'), description=
             'With use "original" only: the part of the audio to use, in samples of the audio file. Omitted: all of it.')
+        properties['cast'] = dict(CAST, description='LTX-2.3 mode: the cast card this picture is from. With no first '
+            'frame, FLUX.2 [klein] draws one with the card\'s person in it. Autopilot fills it in; other modes ignore it.')
     if clip:
         properties.pop('frame')
         properties.pop('edit')

@@ -185,6 +185,9 @@ def agent_problems(spec, prefix=''):
     if spec.get('refine_from'):
         problems.append(diagnostic(prefix + '/refine_from', 'absent (LTX-2.3 mode has no preview to upscale)', None))
     for key, value in (spec.get('media') or {}).items():
+        if key == 'references' and isinstance(value, list) and value and all(
+                isinstance(item, dict) and item.get('cast') for item in value):
+            continue  # card pictures, each marked with its card: klein draws the first frame (ltx_cast.autopilot_cast)
         if value and key not in KEYFRAME_KEYS:
             problems.append(diagnostic(prefix + '/media/' + key,
                                        'absent (LTX-2.3 mode takes first, last and middle frames only)', None))

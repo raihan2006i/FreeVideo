@@ -115,6 +115,38 @@ def without_cards(value):
         head + '\n\n' + text if isinstance(text, str) else text for text in texts]
 
 
+def autopilot_cast(resolve, play, shot, cards, *, continues=False):
+    """resolve(play, shot, cards, continues=...), Autopilot's drama.cast_references, for an Autopilot shot
+    (productions._carry).
+
+    In LTX-2.3 mode the cast is carried in words only (autopilot_shot), except in a shot that starts afresh while klein
+    can draw card first frames: no first frame or pictures of its own and not continuing the previous shot. That shot
+    carries its people's card pictures, each marked with its card (`cast`), so the video starts from a frame FLUX.2
+    [klein] draws with them in it (ltx_card_frame), as a Create panel video with @ mentioned cards does. Voices are left
+    out: LTX-2.3 cannot use them. In any other mode this is resolve itself."""
+    from .video_model import ltx_mode
+    if (not ltx_mode() or not isinstance(shot, dict) or continues or shot.get('first') is not None
+            or shot.get('references') is not None or not _klein_frames()):
+        return resolve(play, autopilot_shot(shot), cards, continues=continues)
+    silent = {identity: dict(card, voice=None) if isinstance(card, dict) else card for identity, card in cards.items()}
+    result = resolve(play, shot, silent, continues=continues)
+    marked, at = [], result['own_pictures']
+    for person in result['people']:
+        marked += [dict(item, cast=person['card']) for item in result['references'][at:at + person['pictures']]]
+        at += person['pictures']
+    if not marked:
+        return resolve(play, autopilot_shot(shot), cards, continues=continues)
+    result['references'] = marked
+    return result
+
+
+def _klein_frames():
+    """Whether card first frames are switched on and klein is installed (ltx_card_frame.wanted)."""
+    from .ltx_card_frame import enabled
+    from .image_gen import klein
+    return enabled() and klein.ready()
+
+
 def autopilot_shot(shot):
     """The shot Autopilot gives drama.cast_references: in LTX-2.3 mode its cast is carried in words only.
 

@@ -1995,6 +1995,10 @@ class Jobs:
                         for key in ('early_steps', 'voice_only', 'use', 'range'):
                             if key in item:
                                 asset[key] = item[key]
+                        if isinstance(item, dict) and item.get('cast'):
+                            from ..video_model import ltx_mode  # LTX-2.3 mode: the card for klein's first frame
+                            if ltx_mode():                      # (ltx_cast.autopilot_cast); other modes ignore it
+                                asset['cast'] = dict(id=item['cast'])
                         assets.append(asset)
                     return assets
                 assets = resolve()

@@ -160,8 +160,12 @@ afterwards. On the RTX 3060 a 5 s Light video took about 340 s, of which about 6
 
 Cards work the same way in a long video (each part's prompt opens with the cards' descriptions; the prompt model that
 writes the part prompts gets the story with the names in it), in **Extend**, and in **Autopilot**, where every shot
-carries its people's descriptions in words, as H3 mode does for a shot with its own first frame. A plain Agent request
-that sends reference pictures itself is still refused.
+carries its people's descriptions in words, as H3 mode does for a shot with its own first frame. An Autopilot shot that
+starts afresh (no first frame or pictures of its own, not continuing the shot before) also carries its people's card
+pictures, each marked with its card (`cast` on a video job's reference), so klein draws its first frame as for an @
+mention; voices are left out. A continuing shot stays in words and starts from the shot before. A plain Agent request
+that sends reference pictures without their cards is still refused. Tested with a two-shot film of Mia and Theo at a
+kitchen table: klein drew the first shot's frame in 43 s with both faces right, one cup and hands apart.
 
 A character's pictures (face close-up, front, side and back) are made **From a photo** or by **Generate with AI** with
 FLUX.2 [klein] 4B (see Setup), and a scene's or prop's candidates too; without it installed the dialog shows only the
@@ -329,7 +333,8 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/lora_check.py` | in LTX mode the LoRA check is `ltx_lora`'s (folder and the LTX model's layers) |
 | `freevideo_engine/comfy_media.py` | in LTX mode a reference keeps its card mark, so card pictures are known |
 | `freevideo_engine/chain_runner.py` | a long video's part prompts are written without the card definitions, which then head every part (`ltx_cast.without_cards`) |
-| `freevideo_engine/agent/productions.py` | Autopilot carries a shot's cards in words only (`ltx_cast.autopilot_shot`); a film counts the models' loading once, and a new film's join as 10 s |
+| `freevideo_engine/agent/productions.py` | Autopilot carries a shot's cards in words, and a fresh shot's card pictures for klein (`ltx_cast.autopilot_cast`); a film counts the models' loading once, and a new film's join as 10 s |
+| `freevideo_engine/agent/schema.py`, `agent/jobs.py` | a video job's reference may name its card (`cast`); in LTX mode the job passes it on, as the media list does for an @ mention, for klein's first frame |
 | `freevideo_engine/agent/comfy.py`, `agent/forecast.py` | the agent API reads LTX's own capability table (the H3 cache is empty in this mode) and times a generation with `ltx_capabilities.agent_estimate` |
 | `freevideo_engine/agent/routes.py` | the status names the open model (`video_model`, absent in H3 mode); the guide's caption tip in LTX mode (`open_words.guide`) |
 | `freevideo_engine/agent/mcp.py` | the instructions, tool list and guide title in LTX wording when the status says `ltx23` (`open_words`) |

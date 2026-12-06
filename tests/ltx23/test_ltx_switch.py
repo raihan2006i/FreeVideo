@@ -257,6 +257,11 @@ class Refusals(unittest.TestCase):
         self.assertEqual(ltx_bridge.agent_problems(dict(spec, media={'last': {'file': 'b'}})), [])
         self.assertEqual([p['path'] for p in ltx_bridge.agent_problems(dict(spec, media={'references': [{'file': 'b'}]}))],
                          ['/media/references'])
+        # Card pictures marked with their card (Autopilot) are taken: klein draws the first frame from them.
+        cards = [{'file': 'a', 'cast': 'c0123456789ab'}, {'file': 'b', 'cast': 'c0123456789ab'}]
+        self.assertEqual(ltx_bridge.agent_problems(dict(spec, media={'references': cards})), [])
+        self.assertEqual([p['path'] for p in ltx_bridge.agent_problems(dict(spec, media={'references': cards + [{'file': 'c'}]}))],
+                         ['/media/references'])
 
 
 class Cards(unittest.TestCase):
@@ -334,6 +339,36 @@ class Cards(unittest.TestCase):
         with environment({}):  # H3 mode: the card's picture is a reference, as before
             self.assertIs(autopilot_shot(shot), shot)
             self.assertEqual(drama.cast_references(play, shot, cards)['references'][0]['file'], 'a.png')
+
+    def test_autopilot_shot_brings_card_pictures_for_klein(self):
+        # A fresh shot carries its people's card pictures, marked with the card, so klein draws its first frame.
+        from unittest import mock
+        from freevideo_engine import ltx_cast
+        from freevideo_engine.agent import drama
+        from freevideo_engine.ltx_prompt import flatten
+        play = {'characters': {'sam': {'name': 'Sam', 'card': 'c1'}, 'mia': {'name': 'Mia', 'card': 'c2'}}}
+        shot = {'cast': ['sam', 'mia'], 'lines': [dict(who='mia', text='Hi.')]}
+        card = lambda identity, words: dict(id=identity, revision=1, description=words, voice=dict(clip=dict(file='v.wav')),
+                                            images=[dict(label='front', media=dict(file=identity + '-front.png')),
+                                                    dict(label='face', media=dict(file=identity + '-face.png'))])
+        cards = {'c1': card('c1', 'a man in a navy blazer'), 'c2': card('c2', 'a woman with red hair')}
+        text = 'integrated_multimodal_description: [Shot 1] Sam waves at Mia.\n\noverall_soundscape: Waves.'
+        with environment({video_model.ENV: 'ltx23'}), mock.patch.object(ltx_cast, '_klein_frames', return_value=True):
+            resolved = ltx_cast.autopilot_cast(drama.cast_references, play, shot, cards)
+            self.assertEqual({row['cast'] for row in resolved['references']}, {'c1', 'c2'})
+            self.assertTrue(all(row['file'].startswith(row['cast']) for row in resolved['references']))
+            self.assertFalse(any(row['file'].endswith('.wav') for row in resolved['references']))  # no voices
+            prompt = flatten(drama.ref2va(drama.with_cast(text, resolved), resolved))
+            self.assertIn('a man in a navy blazer', prompt)
+            self.assertIn('Sam waves at Mia', prompt)
+            self.assertNotIn('<Subject', prompt)
+            # Its own first frame, a continued shot, or no klein: words only, as before.
+            for other, continues in ((dict(shot, first=dict(file='f.png')), False), (shot, True)):
+                self.assertEqual(ltx_cast.autopilot_cast(drama.cast_references, play, other, cards, continues=continues)['references'], [])
+        with environment({video_model.ENV: 'ltx23'}), mock.patch.object(ltx_cast, '_klein_frames', return_value=False):
+            self.assertEqual(ltx_cast.autopilot_cast(drama.cast_references, play, shot, cards)['references'], [])
+        with environment({}):  # H3 mode: drama.cast_references unchanged, voices and all
+            self.assertEqual(ltx_cast.autopilot_cast(drama.cast_references, play, shot, cards), drama.cast_references(play, shot, cards))
 
     def test_kept_pipeline_switches_kind(self):
         # Extend (keyframe pipeline, which has an audio scheduler) then a text-to-video request, and back.
