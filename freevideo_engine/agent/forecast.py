@@ -15,7 +15,15 @@ def generation_estimate(port, spec, chain=None):
                                                      continued=bool(spec.get('continue_from')))
     seconds = None
     reason = table['status'] if table['status'] in ('computing', 'unavailable') else 'no_matching_estimate'
-    if table['status'] == 'ready' and not spec['preview'] and not spec['media']:
+    from ..video_model import ltx_mode
+    loading = 0
+    if ltx_mode() and not spec['preview']:
+        # LTX-2.3 times each part at the size and length it makes; keyframes hardly change it (references are refused).
+        # `loading` is the part spent loading the models, which a film's next shots skip.
+        from ..ltx_capabilities import agent_estimate
+        seconds, loading = agent_estimate(spec, chain)
+        reason = 'no_matching_estimate'
+    elif table['status'] == 'ready' and not spec['preview'] and not spec['media']:
         tier = table.get('tiers', {}).get(spec['quality'])
         size = next((i for i, s in enumerate(table.get('sizes', []))
                      if (s['width'], s['height']) == (spec['width'], spec['height'])), None)
@@ -37,4 +45,5 @@ def generation_estimate(port, spec, chain=None):
     return (dict(status='ready' if known else 'unavailable', seconds=seconds if known else None,
                  basis=(table.get('diagnostics') or {}).get('basis'),
                  **({} if chain['single'] else {'scope': 'sum_of_blocks'}),
+                 **({'loading_seconds': loading} if known and loading else {}),
                  **({} if known else {'reason': reason})), table.get('revision'))

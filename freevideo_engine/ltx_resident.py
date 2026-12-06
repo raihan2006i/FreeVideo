@@ -252,6 +252,14 @@ class Kept:
             self._stop(reason)
             return dict(released=True, reason=reason)
 
+    def cards(self):
+        """How many cards the kept worker runs on, 0 when none is kept. On two it also holds the text encoder
+        (ltx_worker.encode_kept), so its next video starts at once; on one the encoder still runs in its own process."""
+        with self.mutex:
+            if not self.alive() or not self.key:
+                return 0
+            return max(1, len([card for card in (self.key[0] or '').split(',') if card.strip()]))
+
     def status(self):
         with self.mutex:
             return dict(kept=self.alive(), busy=self.busy, released=list(self.released),

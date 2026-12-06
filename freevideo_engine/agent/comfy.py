@@ -93,6 +93,9 @@ class ComfyPort:
     async def capability_view(self, query):
         from ..comfy_capabilities import _query
         from ..capabilities import UNAVAILABLE
+        from ..video_model import ltx_mode
+        if ltx_mode():
+            return self.capability_snapshot(query)  # LTX-2.3's own table, as the Create panel gets it
         key = _query(query)
         cache = getattr(self.server, '_freevideo_capabilities', None)
         if not hasattr(cache, 'get'):
@@ -107,6 +110,12 @@ class ComfyPort:
     def capability_snapshot(self, query):
         from ..comfy_capabilities import _query
         from ..capabilities import UNAVAILABLE
+        from ..video_model import ltx_mode
+        if ltx_mode():
+            # LTX-2.3 mode: the same sizes, lengths and times the Create panel shows (ltx_capabilities); the H3 cache
+            # is never filled in this mode.
+            from ..comfy_capabilities import open_grid
+            return open_grid(query)
         cache = getattr(self.server, '_freevideo_capabilities', None)
         return cache.get(_query(query)) if hasattr(cache, 'get') else dict(UNAVAILABLE)
 

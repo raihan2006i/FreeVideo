@@ -1,4 +1,6 @@
 import { cutTip } from './cut_tip.js';
+import { LTX } from './video_engine.js';
+import { readablePrompt } from './ltx_cards.js';
 import { api } from '../../scripts/api.js';
 import { closeDialog } from './motion.js';
 import { resultActions, previewBadge, icon } from './result_actions.js';
@@ -2301,7 +2303,8 @@ export function openLibrary(t, options = {}) {
     // line, the actions and the play bar fade after 2 s without the mouse or a key and come back with either.
     let viewerMuted = true, idleTimer = 0, infoOpen = false, menuClosedAt = 0;
     const viewerName = row => {
-        const words = String(row.agent?.label || (row.kind === 'image' ? picturePrompt(row) : prompts.get(row.id)) || '').replace(/\s+/g, ' ').trim();
+        const prompt = row.kind === 'image' ? picturePrompt(row) : LTX ? readablePrompt(prompts.get(row.id)) : prompts.get(row.id);
+        const words = String(row.agent?.label || prompt || '').replace(/\s+/g, ' ').trim();
         return words ? words.slice(0, 300) : row.kind === 'image' ? t('Image', '图片') : t('Video', '视频');
     };
     function wake() {

@@ -200,7 +200,8 @@ New files hold the LTX engine; existing files only branch on the switch.
 - `ltx_resident.py`: the kept worker in ComfyUI's process: idle limit, giving memory back, the warm-up's preload.
 - `ltx_bridge.py`: the Create panel's and the agent API's generate call in LTX mode, refusals, the agent plan.
 - `ltx_generate.py`: the command line, the worker request and the run report.
-- `ltx_capabilities.py`: the sizes, lengths and time estimates the page shows (a request with cards has text-to-video's), and the licence notice.
+- `ltx_capabilities.py`: the sizes, lengths and time estimates the page and the agent API show (a request with cards has
+  text-to-video's; the models' loading time only while the worker is not kept), and the licence notice.
 - `ltx_devices.py`: which second card to use. `ltx_prompt.py`: FreeVideo's sectioned prompt as one description.
 - `ltx_provision.py`: download, the 4-bit text encoder copy, `machine.json`.
 - `ltx_lora.py`: which LoRAs fit (folder and header check) and applying them as hooks in the worker.
@@ -244,12 +245,14 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/lora_check.py` | in LTX mode the LoRA check is `ltx_lora`'s (folder and the LTX model's layers) |
 | `freevideo_engine/comfy_media.py` | in LTX mode a reference keeps its card mark, so card pictures are known |
 | `freevideo_engine/chain_runner.py` | a long video's part prompts are written without the card definitions, which then head every part (`ltx_cast.without_cards`) |
-| `freevideo_engine/agent/productions.py` | Autopilot carries a shot's cards in words only (`ltx_cast.autopilot_shot`) |
+| `freevideo_engine/agent/productions.py` | Autopilot carries a shot's cards in words only (`ltx_cast.autopilot_shot`); a film counts the models' loading once, and a new film's join as 10 s |
+| `freevideo_engine/agent/comfy.py`, `agent/forecast.py` | the agent API reads LTX's own capability table (the H3 cache is empty in this mode) and times a generation with `ltx_capabilities.agent_estimate` |
 | `freevideo_engine/agent/routes.py` | the status names the open model (`video_model`, absent in H3 mode); the guide's caption tip in LTX mode (`open_words.guide`) |
 | `freevideo_engine/agent/mcp.py` | the instructions, tool list and guide title in LTX wording when the status says `ltx23` (`open_words`) |
 | `freevideo_engine/lora_triggers.py` | in LTX mode, trigger words for LoRAs in the `ltx23` folder |
 | `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice, the LoRA tray, cards and @, and lengths over 10 s (made in parts) |
 | `web/cast_library.js` | in LTX mode a character's pictures are uploaded (no picture makers) and a card has a description box |
+| `web/library.js` | a work's title is the scene's words with card names, not the raw `subject_definitions:` prompt (`ltx_cards.readablePrompt`) |
 | `web/lora_check.js` | the words for a LoRA outside the `ltx23` folder |
 
 After a rebase, also check whether upstream added a new feature to the Create panel or the agent API that LTX cannot

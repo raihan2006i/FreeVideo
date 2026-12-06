@@ -14,6 +14,11 @@ STEP_SECONDS_LINEAR, STEP_SECONDS_SQUARE = 1.55e-3, 4.0e-8
 FIRST_STEP_EXTRA = 10.0       # the first step also fills the GPU stream
 DECODE_SECONDS_PER_FRAME_MP = .3   # decoded a few frames at a time: 704 x 1280 x 241 took 74 s
 FIXED_SECONDS = 185.0         # text encoder child (about 85 s) and loading the video model (70 to 100 s)
+# With the worker kept (ltx_resident) nothing is loaded: a 960 x 544 x 121 video took 157 s, of which encoding the
+# prompt 1.2 s and saving 2.2 s; on one card the text encoder child still runs.
+KEPT_SECONDS = 5.0
+ENCODER_SECONDS = 85.0
+JOIN_SECONDS = 10.0           # joining a film's shots took 4 to 6 s here (agent/productions.py, no earlier join to go by)
 PRESETS = (.5, .75, .86)
 RECOMMENDED = .5              # 960 x 544 at 16:9, 544 x 960 portrait: about 5 minutes for 5 s here
 SECONDS = (1, 2, 3, 4, 5, 6, 8, 10)
@@ -23,10 +28,54 @@ def tokens(width, height, frames):
     return (width // lg.SIDE_STEP) * (height // lg.SIDE_STEP) * ((frames - 1) // lg.FRAME_STEP + 1)
 
 
-def estimate_seconds(width, height, frames, steps):
+def _kept_cards():
+    try:
+        from .ltx_resident import KEPT
+        return KEPT.cards()
+    except Exception:  # noqa: BLE001 -- unknown: the time of a fresh start
+        return 0
+
+
+def start_seconds(cards=None):
+    """The time before sampling: loading the models, or next to nothing when the kept worker already holds them.
+    `cards` is how many cards the kept worker runs on (ltx_resident.Kept.cards), 0 when none is kept."""
+    if cards is None:
+        cards = _kept_cards()
+    return FIXED_SECONDS if not cards else KEPT_SECONDS if cards > 1 else KEPT_SECONDS + ENCODER_SECONDS
+
+
+def estimate_seconds(width, height, frames, steps, cards=None):
     count = tokens(width, height, frames)
-    return (FIXED_SECONDS + FIRST_STEP_EXTRA + steps * (STEP_SECONDS_LINEAR * count + STEP_SECONDS_SQUARE * count ** 2)
+    return (start_seconds(cards) + FIRST_STEP_EXTRA + steps * (STEP_SECONDS_LINEAR * count + STEP_SECONDS_SQUARE * count ** 2)
             + DECODE_SECONDS_PER_FRAME_MP * frames * width * height / 1e6)
+
+
+def agent_estimate(spec, chain, cards=None):
+    """The agent API's time for one generation in LTX-2.3 mode (agent/forecast.py) and how much of it is waiting for
+    the models to load, or (None, 0). Each part is timed at the size and length LTX makes it (the Create panel's table
+    lists only its preset lengths, and FreeVideo's own part plan counts H3's frames); only the first part waits for
+    the models, which the worker then keeps. A film counts that wait once (agent/productions.py)."""
+    blocks = (chain or {}).get('blocks') or []
+    if not blocks:
+        return None, 0
+    if cards is None:
+        cards = _kept_cards()
+    try:
+        total = 0.
+        for index, block in enumerate(blocks):
+            if index:
+                shape = lg.continued(spec['width'], spec['height'], frames=block.get('new_frames', block['frames']))
+                frames = shape['worker_frames']
+            else:
+                shape = lg.geometry(spec['width'], spec['height'], frames=block['frames'])
+                frames = shape['frames']
+            # A later part starts with the models held: on the cards the worker holds now, else on one (not known
+            # before it starts; with two the estimate is then the text encoder's 85 s too long).
+            held = cards if index == 0 else max(1, cards)
+            total += estimate_seconds(shape['width'], shape['height'], frames, lg.DISTILLED_STEPS, cards=held)
+        return round(total), round(start_seconds(cards) - start_seconds(max(1, cards)))
+    except (KeyError, TypeError, ValueError, lg.LtxGeometryError):
+        return None, 0
 
 
 def build(machine=None, *, aspect='16:9', size=None, task='t2va', **_):

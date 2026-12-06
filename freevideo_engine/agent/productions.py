@@ -584,6 +584,11 @@ class Productions:
             if (type(start) in (int, float) and type(end) in (int, float)
                     and math.isfinite(end - start) and end > start):
                 samples.append(end - start)
+        from ..video_model import ltx_mode
+        if not samples and ltx_mode():
+            # LTX-2.3 mode: a new film's join is timed as joins took here (a few seconds), so the film has a total.
+            from ..ltx_capabilities import JOIN_SECONDS
+            return dict(signature=signature, ref=state['current_join'], seconds=JOIN_SECONDS, basis='ltx23_join_default')
         return dict(signature=signature, ref=state['current_join'], seconds=median(samples) if samples else None,
                     basis='matching_local_joins' if samples else None,
                     **({} if samples else {'reason': 'no_matching_estimate'}))
@@ -631,6 +636,7 @@ class Productions:
             value = (self.jobs.progress(row) or {}).get('fraction') if row and status == 'running' else None
             return min(1., max(0., value)) if type(value) in (int, float) and math.isfinite(value) else 0.
         waiting = set()  # built-in shots whose first live take is still going: the others are withdrawn once it is chosen
+        loading_counted = False
         for shot, take in self._takes(state):
             child = children.get(take['job'])
             status = child['status'] if child and take['state'] != 'paused' else take['state']
@@ -644,7 +650,14 @@ class Productions:
             part = fraction(child, status)
             completed += status in ('succeeded', 'failed', 'interrupted')
             fractions.append(part)
-            estimates.append(record.get('estimates', {}).get(take['job'], {}).get('seconds'))
+            estimate = record.get('estimates', {}).get(take['job'], {})
+            seconds = estimate.get('seconds')
+            if estimate.get('loading_seconds') and status not in ('succeeded', 'failed', 'interrupted'):
+                # LTX-2.3 mode: the models load once for the film; the shots after the first find them loaded.
+                if loading_counted and type(seconds) in (int, float):
+                    seconds = max(1, seconds - estimate['loading_seconds'])
+                loading_counted = True
+            estimates.append(seconds)
             if status == 'running':
                 running.append(dict(shot=shot['id'], take=take['take'], fraction=part))
         current = next((j for j in state['joins'] if j['ref'] == state['current_join']), None)

@@ -149,6 +149,46 @@ class LtxMode(unittest.TestCase):
         self.assertTrue(250 <= grid['tiers']['medium']['estimate_seconds'][at][five] <= 380)
         self.assertEqual(open_grid({'task': 'r2v'})['video_model'], 'ltx23')
 
+    def test_estimate_with_the_worker_kept(self):
+        # Measured: 960 x 544 x 121 with the worker kept on two cards took 157 s; a fresh start adds the loading.
+        from freevideo_engine import ltx_capabilities as lc
+        kept, one_card, fresh = (lc.estimate_seconds(960, 544, 121, 8, cards=n) for n in (2, 1, 0))
+        self.assertTrue(135 <= kept <= 175, kept)
+        self.assertAlmostEqual(one_card - kept, lc.ENCODER_SECONDS)
+        self.assertAlmostEqual(fresh - kept, lc.FIXED_SECONDS - lc.KEPT_SECONDS)
+        from freevideo_engine.ltx_resident import Kept
+        worker = Kept()
+        self.assertEqual(worker.cards(), 0)
+        worker.process = mock.Mock(poll=mock.Mock(return_value=None))
+        worker.key = ('GPU-a,GPU-b', 'home', 'model', 'alloc', 'python')
+        self.assertEqual(worker.cards(), 2)
+        worker.key = ('GPU-a', 'home', 'model', 'alloc', 'python')
+        self.assertEqual(worker.cards(), 1)
+
+    def test_agent_gets_ltx_times(self):
+        # The agent API reads LTX's own table (the H3 cache is empty in this mode) and times a plan as LTX makes it:
+        # FreeVideo's plan counts 124 frames for 5 s, LTX makes 121; a shot with a first frame is timed too.
+        import asyncio
+        from freevideo_engine import ltx_capabilities as lc
+        from freevideo_engine.agent import comfy, forecast, length, spec as specs
+        from freevideo_engine.chain_plan import plan as chain_plan
+        port = comfy.ComfyPort.__new__(comfy.ComfyPort)
+        port.server = None
+        self.assertEqual(asyncio.run(port.capability_view({'width': '960', 'height': '544', 'task': 't2va'}))['status'], 'ready')
+        spec = specs.normalize({'kind': 'generate', 'prompt': 'x', 'aspect': '16:9', 'megapixels': .5, 'seconds': 5,
+                                'quality': 'light'})
+        chain = chain_plan(spec['seconds'], max_frames=length.single_frame_limit(spec), continued=False)
+        estimate, _ = forecast.generation_estimate(port, spec, chain)
+        self.assertEqual((estimate['status'], estimate['seconds']), ('ready', round(lc.estimate_seconds(960, 544, 121, 8))))
+        shot = dict(spec, media={'first': {'from_job': 'j1', 'frame': 'last'}})
+        self.assertEqual(forecast.generation_estimate(port, shot, chain)[0]['status'], 'ready')
+        # Two parts: only the first waits for the models.
+        long = {'single': False, 'blocks': [{'frames': 217, 'new_frames': 217}, {'frames': 120, 'new_frames': 120}]}
+        self.assertEqual(lc.agent_estimate(spec, long, cards=0),
+                         (round(lc.estimate_seconds(960, 544, 217, 8, cards=0) + lc.estimate_seconds(960, 544, 137, 8, cards=1)),
+                          round(lc.FIXED_SECONDS - lc.KEPT_SECONDS - lc.ENCODER_SECONDS)))
+        self.assertEqual(lc.agent_estimate(spec, long, cards=2)[1], 0)  # nothing to load
+
     def test_licences_as_in_wan_mode(self):
         from freevideo_engine.image_gen import image_model, service
         rows = [dict(id=image_model.H3, ready=True), dict(id=image_model.QWEN, ready=True),
@@ -372,6 +412,25 @@ class Cards(unittest.TestCase):
         self.assertEqual(result, [[{'file': 'a.png', 'role': 'reference', 'cast': {'id': 'c1', 'name': 'Sam', 'description': 'a man in a blazer'}},
                                    {'file': 'b.png', 'role': 'reference', 'cast': {'id': 'c3', 'name': 'Al'}},
                                    {'file': 'f.png', 'role': 'first'}], None])
+
+    def test_title_of_a_card_prompt(self):
+        # The library's title for a work: the scene's words, not "subject_definitions: <Su…".
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        script = (PACKAGE.parent / 'web' / 'ltx_cards.js').read_text(encoding='utf-8')
+        code = script.split('// A saved prompt as the title')[1].split('\n', 1)[1].split('// The media list')[0].replace('export ', '')
+        prompts = ['subject_definitions: <Subject 1> is sam: a man in a blazer. <Subject 2> is Bo: a dog.\n\n'
+                   'integrated_multimodal_description: [Shot 1] <Subject 1> walks <Subject 2> by the sea.\n\n'
+                   'overall_soundscape: Waves.',
+                   'subject_definitions: <Subject 1> is Sam: a man.\n\n<Subject 1> waves.',
+                   'A fox in snow.', None]
+        code += '\nconsole.log(JSON.stringify(%s.map(readablePrompt)))' % json.dumps(prompts)
+        result = json.loads(subprocess.run([node, '-e', code], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(result, ['Sam walks Bo by the sea.', 'Sam waves.', 'A fox in snow.', ''])
 
 
 class Prompt(unittest.TestCase):

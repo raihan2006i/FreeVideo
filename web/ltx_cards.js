@@ -48,6 +48,21 @@ export function firstFrameButton({row, rows, update, library, text, message}) {
     return use;
 }
 
+// A saved prompt as the title of a work in LTX-2.3 mode (library.js viewerName). A prompt with cards opens with
+// "subject_definitions: <Subject 1> is Sam: ...", which made the title start with that label; the title is the scene's
+// own words instead, with each <Subject N> as the card's name. A prompt without definitions is returned as it is.
+export function readablePrompt(text) {
+    text = String(text ?? '');
+    const head = text.match(/^\s*subject_definitions:([\s\S]*?)(?:\n\s*\n|$)/);
+    if (!head) return text;
+    const capital = word => word.charAt(0).toUpperCase() + word.slice(1);
+    const names = new Map([...head[1].matchAll(/<Subject (\d+)> is ([^:<]+):/g)].map(match => [match[1], capital(match[2].trim())]));
+    const scene = text.slice(head[0].length).split(/\n\s*\n(?=[a-z_]+:)/)[0]
+        .replace(/^\s*[a-z_]+:\s*/, '').replace(/\[Shot \d+\]\s*/g, '')
+        .replace(/<Subject (\d+)>/g, (all, number) => names.get(number) || all).trim();
+    return scene ? capital(scene) : text;
+}
+
 // The media list with each card row's description as the card has it now, or null when nothing changed. A card mentioned
 // before it was edited keeps its old words in the list (the @ mention copies them), and in LTX-2.3 mode the words are all
 // the prompt gets of a card. The name stays: the prompt's @name is matched against it. `library(row)` is as for firstFrameButton; a card it cannot read is left as is.
