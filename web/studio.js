@@ -59,7 +59,7 @@ import { createRequestAssets, enabledLoras, referenceFiles } from './request_ass
 import { promptDraftTrouble, rememberPromptDraft, restorePromptDraft, savePromptDraft, trackPromptDraft, watchPromptDraftTrouble } from './prompt_draft.js';
 import { canvasDimensions, imageSizeSelection } from './studio_size.js';
 import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE, LORAS, ltxLora, CARDS, LTX } from './video_engine.js';
-import { readablePrompt } from './ltx_cards.js';
+import { readablePrompt, withoutUnmentioned } from './ltx_cards.js';
 import { createCapabilityView, capabilityContext, setupNote } from './capability_view.js';
 import { createOtherUsageNotice } from './other_usage.js';
 import { openEditorView } from './editor_loader.js';
@@ -937,8 +937,19 @@ export function openStudio(node, {extendFrom = null} = {}) {
         await handle.actions.continueStart?.(known);
         return {ok: true};
     };
+    // LTX-2.3 mode: a card whose @ mention left the prompt leaves the media list too, when the @ list opens and when
+    // the prompt box is left (ltx_cards.js withoutUnmentioned).
+    const dropUnmentioned = () => {
+        const target = CARDS && !linked(node, 'text') && castAssets();
+        const rows = target && withoutUnmentioned(mediaRows(node), prompt.value, castPending);
+        if (!rows) return;
+        target.field.value = JSON.stringify(rows);
+        target.owner.graph?.change?.();
+        window.dispatchEvent(new CustomEvent('freevideo-media', {detail: target.owner.id}));
+    };
     function castChoices() {
         if (!castLibrary || linked(node, 'text') || !castAssets()) return [];
+        dropUnmentioned();
         const rows = mediaRows(node);
         const places = (sceneLibrary?.list() || []).map(card => ({...card, kind: 'setting'}));
         const objects = (propLibrary?.list() || []).map(card => ({...card, kind: 'prop'}));
@@ -971,6 +982,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
     const references = attachReferencePicker(prompt, {items: () => WAN ? [] : referenceItems(node), t, view, host: dialog,
         characters: castChoices, onCharacter: mentionCharacter,
         addMedia: () => { firstStart?.dismiss(); mediaDetails.open = true; triggerFeatureTour('media'); mediaDetails.scrollIntoView({block: 'nearest', behavior: 'smooth'}); mediaMount.querySelector('button')?.focus(); }});
+    if (CARDS) prompt.addEventListener('blur', dropUnmentioned);
     const mention = button('@', () => references.open(), 'fv-reference-trigger');
     mention.setAttribute('aria-label', t('Reference media (@)', '引用素材（@）'));
     mention.title = mention.getAttribute('aria-label');

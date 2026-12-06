@@ -415,6 +415,28 @@ class Cards(unittest.TestCase):
                                    {'file': 'b.png', 'role': 'reference', 'cast': {'id': 'c3', 'name': 'Al'}},
                                    {'file': 'f.png', 'role': 'first'}], None])
 
+    def test_unmentioned_cards_leave_the_media_list(self):
+        # Rows of cards whose @ mention was deleted counted toward "Up to 3 characters" and are not used in LTX mode.
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        script = (PACKAGE.parent / 'web' / 'ltx_cards.js').read_text(encoding='utf-8')
+        mention = (PACKAGE.parent / 'web' / 'cast_mention.js').read_text(encoding='utf-8')
+        code = mention.replace('export ', '') + script.split('// The media list with each card')[1].split('\n', 1)[1].replace('export ', '') + (
+            '\nconst card = (id, name, extra = {}) => ({file: id + ".png", role: "reference", cast: {id, name}, ...extra});'
+            '\nconst rows = [{file: "first.png", role: "first"}, card("m", "Mia"), card("m", "Mia"), card("t", "Theo"),'
+            ' card("s", "Sam"), card("o", "Bo", {enabled: false}), card("p", "Pip"), {file: "up.png", role: "reference"}];'
+            '\nconsole.log(JSON.stringify([withoutUnmentioned(rows, "@Mia waves.", new Map([["p", "Pip"]])),'
+            ' withoutUnmentioned(rows, "@Mia and @Theo and @Sam and @Pip."), withoutUnmentioned([], "")]));')
+        kept, none, empty = json.loads(subprocess.run([node, '-e', code], capture_output=True, text=True, check=True).stdout)
+        # Theo and Sam go; Mia (mentioned), Pip (being typed), Bo (turned off), the first frame and the upload stay.
+        self.assertEqual([row['file'] for row in kept], ['first.png', 'm.png', 'm.png', 'o.png', 'p.png', 'up.png'])
+        self.assertIsNone(none)
+        self.assertIsNone(empty)
+
     def test_renamed_card_renames_its_mentions(self):
         # A card renamed after its @ mention: the rows take the new name, and the prompt's @Photo Test becomes @Daniel,
         # or "@Daniel (2)" when another card in the list is already Daniel.

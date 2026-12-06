@@ -3,7 +3,7 @@
 // card's picture row offers "Use as first frame" in place of the role menu: the card's best whole picture is added as the
 // first frame (replacing one already chosen) and the card stays in the list, so its words stay in the prompt.
 
-import { castInRows, mentionRanges } from './cast_mention.js';
+import { castInRows, mentionRanges, mentionedIds } from './cast_mention.js';
 import { mediaNodeOf } from './prompt_references.js';
 
 const IMAGE = /\.(png|jpe?g|webp|bmp|tiff?)$/i;
@@ -100,6 +100,22 @@ export async function withCardWords(rows, library) {
         return {...row, cast};
     });
     return changed ? result : null;
+}
+
+// The media list without the pictures (and voice) of cards `text` no longer @-mentions, or null when there are none.
+// Such rows stayed after their mention was deleted, still counted toward "Up to 3 characters", and LTX-2.3 does not use
+// them. Kept: rows of cards picked a moment ago whose name is being typed (`pending`, id -> handle), rows turned off
+// (their name stays in the prompt as a placeholder), and everything that is not a card's.
+export function withoutUnmentioned(rows, text, pending = new Map()) {
+    const kept = new Set(mentionedIds(text, rows));
+    let dropped = false;
+    const result = rows.filter(row => {
+        const id = row?.cast?.id;
+        if (!id || kept.has(id) || pending.has(id) || row.enabled === false) return true;
+        dropped = true;
+        return false;
+    });
+    return dropped ? result : null;
 }
 
 // `text` with each @handle of a card whose handle changed between the media lists `before` and `after` written anew.

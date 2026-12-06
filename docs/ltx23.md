@@ -146,6 +146,11 @@ A card renamed after its @ mention is renamed in the prompt too: "@Photo Test" b
 another card in the media list is already Daniel), also in the prompt's saved original and enhanced versions; the
 same words written without the @ are left as they are. A prompt saved earlier that still calls the card by its old
 name is matched to it by the card's description for the first frame.
+
+A card whose @ mention is no longer in the prompt leaves the media list when the @ list opens or the prompt box is left.
+Backspacing through a mention already did this, but clearing the box, pasting over it or loading another prompt left the
+card's pictures behind; they still counted toward "Up to 3 characters", so a new character was greyed out with only a
+hover tip to say why. Rows turned off, a card picked a moment ago, frames and uploads stay. H3 mode is unchanged.
 It runs in its own short process after the kept video model gives the card back, so the video model loads again
 afterwards. On the RTX 3060 a 5 s Light video took about 340 s, of which about 60 s is the frame (11 s loading klein,
 10-15 s filling in the form, 35-50 s drawing at 1440 × 816). The frame is `card-first-frame.png` in the run's folder and comfy-request.json's
