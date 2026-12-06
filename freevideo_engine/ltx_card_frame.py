@@ -174,12 +174,12 @@ def picture_words(prompt, cards=True):
 STILL = ('Here is a shot for a video:\n\n{shot}\n\nThe video starts from a still photo taken a moment before the shot\'s '
          'actions begin. Describe that photo as JSON with these keys:\n'
          '"place": a short phrase.\n'
-         '"things": the objects the actions will use and where each one is at that moment, for example "an espresso '
-         'cup on a saucer on the table". Only objects named in the shot; nothing new.\n'
+         '"things": the objects the actions will use that nobody holds, and where each one is at that moment, for '
+         'example "an espresso cup on a saucer on the table". Only objects named in the shot; nothing new.\n'
          '"people": one entry per named person: {{"name": exactly as written, "pose": where they are and their '
-         'posture, "expression": a short phrase, "hands": where each hand rests (a place such as "on the table" or "in the lap", naming no '
-         'object), the two hands apart and not touching, '
-         '"holds": the one object in their hands, or "nothing"}}.\n'
+         'posture, "expression": a short phrase, "left hand": where the left hand rests, "right hand": where the right '
+         'hand rests (each a place such as "on the table", "on the knee" or "at the side", naming no object; the two '
+         'places differ), "holds": the one object in their hands, or "nothing"}}.\n'
          '"others": the people the shot mentions without a name (for example "a passing friend") and where they are, '
          'or "nobody".\n'
          'Before the actions, nobody is drinking, eating, opening or handing over yet: a cup to be drunk from is on the '
@@ -195,6 +195,18 @@ def _phrase(value, limit=160):
     return ' '.join(str(value).split()).strip(' .,;')[:limit] if isinstance(value, (str, list)) else ''
 
 
+LITTLE = {'the', 'and', 'with', 'her', 'his', 'their', 'its', 'one', 'other', 'hand', 'hands', 'table', 'lap', 'holding',
+          'held', 'full', 'small', 'large', 'white', 'hot', 'warm', 'freshly', 'made'}
+
+
+def _same_thing(words, thing):
+    """Whether `words` name the object `thing` ("a cup of tea on the table" and "a cup of tea" do)."""
+    def main(text):
+        text = re.split(r'\s(?:on|in|at|by|beside|near|under|next to)\s', ' %s ' % text.lower())[0]
+        return {word for word in re.findall(r'[a-z]+', text) if len(word) > 2 and word not in LITTLE}
+    return bool(main(thing)) and bool(main(words) & main(thing))
+
+
 def still_sentence(form, described=None):
     """klein's sentence for the opening still, from the text encoder's form; '' when the form is not usable. Each
     person is named once, with their card's description (`described`, {name: words}) beside their pose: named twice
@@ -203,15 +215,34 @@ def still_sentence(form, described=None):
     if not isinstance(form, dict) or not isinstance(form.get('people'), list) or not form['people']:
         return ''
     parts, names = [], []
+    people = [person for person in form['people'][:6] if isinstance(person, dict) and _phrase(person.get('name'))]
+    held = [_phrase(person.get('holds')) for person in people]
+    held = [thing for thing in held if thing.lower() not in NOTHING]
     place, things = _phrase(form.get('place')), _phrase(form.get('things'), 300)
+    # A thing someone holds is named once, in their hands: "a cup of tea on the table" beside "holding a cup of tea"
+    # drew a cup on the table and another in her hand.
+    things = ', '.join(item for item in re.split(r',\s*|;\s*|\s+and\s+(?=an?\b|the\b)', things)
+                       if item.strip() and not any(_same_thing(item, thing) for thing in held))
     if place:
         parts.append('The place: %s.' % place)
     if things:
         parts.append('In the scene: %s.' % things)
-    for person in form['people'][:6]:
-        if not isinstance(person, dict) or not _phrase(person.get('name')):
-            continue
+    for person in people:
         details = [_phrase(person.get(key)) for key in ('pose', 'expression', 'hands')]
+        # Each hand in its own place: "both hands on the table, the two hands apart" was still drawn clasped on three
+        # seeds of four with two people at a table.
+        left, right = (_phrase(person.get(key)) for key in ('left hand', 'right hand'))
+        if left and right and left.lower() != right.lower():
+            details[2] = ', '.join('%s hand %s' % (side, re.sub(r'^(?:the\s+)?(?:left|right)\s+hand\s+', '', place, flags=re.I))
+                                   for side, place in (('left', left), ('right', right)))
+        elif left or right:
+            details[2] = details[2] or left or right
+        holds = _phrase(person.get('holds'))
+        holds = '' if holds.lower() in NOTHING else holds
+        if details[2] and holds:
+            # The hands name places; the one thing held is said once, after them.
+            details[2] = ', '.join(clause for clause in details[2].split(',')
+                                   if not re.search(r'\bhold', clause, re.I) and not _same_thing(clause, holds)).strip()
         if details[2] and not re.search(r'\bhands?\b', details[2], re.I):
             details[2] = 'hands ' + details[2]  # "on the table" alone reads as the person on the table
         if details[2]:
@@ -220,8 +251,7 @@ def still_sentence(form, described=None):
             details[2] = ' '.join(CLASPED.sub('', details[2]).split()).strip(' ,')
             if not re.search(r'\bapart\b', details[2], re.I):
                 details[2] += ', the two hands apart'
-        holds = _phrase(person.get('holds'))
-        if holds.lower() not in NOTHING:
+        if holds:
             details.append('holding ' + holds)
         details = [detail for detail in details if detail]
         name = _phrase(person['name'])

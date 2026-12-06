@@ -118,7 +118,11 @@ unnamed people are kept ("a passing friend, who looks nothing like ..."). On the
 one cup on its saucer and two hands on the table, and in the video the person picked the cup up and drank. "Both hands
 on the table" was then drawn clasped, one across the other, and the video smeared the fingers together as it parted
 them; and "one hand near the espresso cup", the cup named a second time, gave a second cup. So the hands are placed
-without naming any object ("on the table", "in the lap") and always kept apart. Telling klein
+without naming any object ("on the table", "in the lap") and always kept apart. With two people at a table (Mia hands
+Theo a cup of tea) that was not enough: his hands were drawn one over the other on three seeds of four, and a cup "on
+the table" that she also held was drawn twice. So the form places each hand on its own ("left hand on the table, right
+hand on the knee", two different places), which gave separate hands on four seeds of four, and a thing someone holds
+is named only in their hands (one cup on three seeds of four). Telling klein
 which reference is the whole figure and which the face made it draw a split picture, so it is not done.
 
 klein reads a card's name as words. A card called "Photo Test" got a look-alike beside him, or had his face hidden, on

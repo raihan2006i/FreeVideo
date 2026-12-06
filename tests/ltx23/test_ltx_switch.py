@@ -876,6 +876,23 @@ class CardFrame(unittest.TestCase):
         self.assertEqual(f.still_sentence(dict(form, people=[])), '')
         self.assertEqual(f.still_sentence('not a form'), '')
 
+    def test_still_hands_each_in_their_own_place_and_held_things_named_once(self):
+        # Two people at a table: "both hands on the table, apart" was drawn clasped, and a cup on the table and in her
+        # hand was drawn twice.
+        from freevideo_engine import ltx_card_frame as f
+        form = dict(place='a kitchen', things='a cup of tea on the table and a teapot on the counter', others='nobody',
+                    people=[dict(name='Anna', pose='sitting', expression='friendly', **{'left hand': 'on the table',
+                                 'right hand': 'holding the cup'}, holds='a cup of tea'),
+                            dict(name='Dan', pose='sitting', expression='calm', **{'left hand': 'the left hand on the table',
+                                 'right hand': 'on the knee'}, holds='nothing'),
+                            dict(name='Bo', pose='standing', expression='calm', **{'left hand': 'at the side',
+                                 'right hand': 'at the side'}, hands='at the sides, clasped together', holds='nothing')])
+        self.assertEqual(f.still_sentence(form),
+                         'The place: a kitchen. In the scene: a teapot on the counter. '
+                         'Anna: sitting, friendly, left hand on the table, the two hands apart, holding a cup of tea. '
+                         'Dan: sitting, calm, left hand on the table, right hand on the knee, the two hands apart. '
+                         'Bo: standing, calm, hands at the sides, the two hands apart.')
+
     def test_people_get_plain_names_for_klein(self):
         from freevideo_engine import ltx_card_frame as f
         prompt = ('subject_definitions: <Subject 1> is Photo Test: a woman with red hair. <Subject 2> is Theo: an older '
