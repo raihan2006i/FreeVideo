@@ -382,6 +382,21 @@ class Prompt(unittest.TestCase):
         self.assertEqual(flatten(text), 'A tram crosses a bridge. Sound: A soft bell and wheels on rails.')
         self.assertEqual(flatten('A fox in snow.'), 'A fox in snow.')
 
+    def test_words_forbidding_text_are_taken_out(self):
+        # Naming subtitles, even to forbid them, makes LTX-2.3 Distilled draw garbled captions.
+        from freevideo_engine.ltx_prompt import flatten
+        autopilot = ('integrated_multimodal_description: [Shot 1] Sam walks toward the door. Slow pan following Sam to the '
+                     'right No subtitles, no on-screen text.\n\noverall_soundscape: Footsteps, café ambience\n\nnon_diegetic_music: N/A')
+        self.assertEqual(flatten(autopilot), 'Sam walks toward the door. Slow pan following Sam to the right. '
+                                             'Sound: Footsteps, café ambience.')
+        self.assertEqual(flatten('A neon sign. No subtitles or captions.'), 'A neon sign.')
+        self.assertEqual(flatten('The logo fades. Hold the last frame; no subtitles, no glitches, no extra text.'),
+                         'The logo fades. Hold the last frame.')
+        self.assertEqual(flatten('A clean frame with no subtitles or captions, the sea at dawn.'), 'A clean frame, the sea at dawn.')
+        # Text the picture should show, and other "no" sentences, stay.
+        self.assertEqual(flatten('A neon sign reads "OPEN". No people. No words are spoken.'),
+                         'A neon sign reads "OPEN". No people. No words are spoken.')
+
 
 class Sound(unittest.TestCase):
     def test_stereo_at_32k(self):

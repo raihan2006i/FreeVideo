@@ -57,6 +57,12 @@ references, and the film's first frame or a voice as a reference. The Create pan
 part can be a few frames longer or shorter than planned, as LTX lengths come in steps of 8 frames. A middle frame
 guides the video more loosely than a first or last frame, which it matches almost exactly.
 
+**No "no subtitles" in the prompt.** The distilled model runs without a guidance pass, so it has no negative prompt,
+and naming subtitles or on-screen text in the prompt, even to forbid them, makes it draw garbled captions. LTX mode
+takes such words out of every prompt (`ltx_prompt.without_text_words`): "No subtitles, no on-screen text.", which
+Autopilot adds to each shot, and the like in typed or written prompts. Text the picture should show ("a sign reads
+OPEN") stays. Tested on the café shots Autopilot made: the same seeds drew captions with those words and none without.
+
 ## LoRAs
 
 LTX-2.3 LoRAs go in their own folder, **`ltx23` inside ComfyUI's `loras` folder** (for example
