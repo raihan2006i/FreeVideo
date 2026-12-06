@@ -59,6 +59,7 @@ import { createRequestAssets, enabledLoras, referenceFiles } from './request_ass
 import { promptDraftTrouble, rememberPromptDraft, restorePromptDraft, savePromptDraft, trackPromptDraft, watchPromptDraftTrouble } from './prompt_draft.js';
 import { canvasDimensions, imageSizeSelection } from './studio_size.js';
 import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE, LORAS, ltxLora, CARDS, LTX } from './video_engine.js';
+import { readablePrompt } from './ltx_cards.js';
 import { createCapabilityView, capabilityContext, setupNote } from './capability_view.js';
 import { createOtherUsageNotice } from './other_usage.js';
 import { openEditorView } from './editor_loader.js';
@@ -1994,7 +1995,8 @@ export function openStudio(node, {extendFrom = null} = {}) {
         stageBar.setSummary(facts, {parts});
         savedPrompt(api, r).then(prompt => {
             if (summaryFor !== r || disposed) return;
-            const letters = Array.from(prompt.replace(/\s+/g, ' '));
+            // LTX-2.3 mode: a prompt with cards is named by the scene's words, not "subject_definitions: <Su…".
+            const letters = Array.from((LTX ? readablePrompt(prompt) : prompt).replace(/\s+/g, ' '));
             const name = letters.length ? letters.slice(0, 24).join('').trim() + (letters.length > 24 ? '…' : '') : t('Untitled', '未命名作品');
             stageBar.setSummary(facts, {name, full: prompt, parts});
         });

@@ -252,7 +252,7 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/lora_triggers.py` | in LTX mode, trigger words for LoRAs in the `ltx23` folder |
 | `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice, the LoRA tray, cards and @, and lengths over 10 s (made in parts) |
 | `web/cast_library.js` | in LTX mode a character's pictures are uploaded (no picture makers) and a card has a description box |
-| `web/library.js` | a work's title is the scene's words with card names, not the raw `subject_definitions:` prompt (`ltx_cards.readablePrompt`) |
+| `web/library.js`, `studio.js` | a work's title (Creations, and the bar under the Create panel's player) is the scene's words with card names, not the raw `subject_definitions:` prompt (`ltx_cards.readablePrompt`) |
 | `web/lora_check.js` | the words for a LoRA outside the `ltx23` folder |
 
 After a rebase, also check whether upstream added a new feature to the Create panel or the agent API that LTX cannot
