@@ -20,6 +20,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 
 ENV = 'FREEVIDEO_LTX_CARD_FRAME'
@@ -28,7 +29,19 @@ MAX_PIXELS = 1.25e6
 SCALES = (2, 1.75, 1.5, 1.25, 1)
 # Each reference picture is made smaller than this many pixels: four full card views would not fit a 12 GB card.
 REFERENCE_PIXELS = 1024 * 768
+# The frame and its references together: two cards' four pictures at 1024 x 768 beside a 1440 x 816 frame (4.3 million
+# pixels) ran out of a 12 GB card on two runs of three, and drew in 200 s instead of 50 where Windows let it spill.
+DRAWING_PIXELS = 3.0e6
+
+
+def reference_pixels(frame, count):
+    """The most pixels each of `count` references may have beside a frame of `frame` pixels."""
+    if count <= 0:
+        return REFERENCE_PIXELS
+    return int(max(256 * 256, min(REFERENCE_PIXELS, (DRAWING_PIXELS - frame) / count)))
 TIMEOUT = 600.
+# Set while klein draws a card frame: the Create panel's warm-up does not load the video model meanwhile.
+DRAWING = threading.Event()
 # A card's whole-body views come before its face; a character sheet is a collage and comes last.
 WHOLE = ('front', 'other', 'side', 'back', None, 'sheet', 'face')
 CARD_ID = re.compile(r'[A-Za-z0-9_-]{1,128}')
@@ -376,29 +389,36 @@ def draw(prompt, rows, shape, seed, run, *, output_directory, python, source, en
                    output=str(out))
     request_path = Path(run) / 'card-frame.request.json'
     request_path.write_text(json.dumps(request, indent=2), encoding='utf-8')
-    # The kept video model holds the card between videos; klein needs it (ltx_resident).
-    from .ltx_resident import release
-    release('card first frame')
-    from . import processes
-    started = time.monotonic()
-    log_path = Path(run) / 'card-frame.log'
-    with log_path.open('wb') as log:
-        process = processes.popen([python, '-B', '-m', 'freevideo_engine.ltx_card_frame', str(request_path)],
-                                  env=environment, cwd=source, stdin=subprocess.DEVNULL, stdout=log,
-                                  stderr=subprocess.STDOUT, start_new_session=True, supervise=True)
-        try:
-            while process.poll() is None:
-                if interrupted:
-                    interrupted()
-                if time.monotonic() - started > TIMEOUT:
-                    raise RuntimeError('klein took longer than %d s' % TIMEOUT)
-                try:
-                    process.wait(timeout=.25)
-                except subprocess.TimeoutExpired:
-                    pass
-        finally:
-            if process.poll() is None:
-                processes.stop(process)
+    # The kept video model holds the card between videos, and the Create panel's warm-up loads it again while the
+    # prompt is written: started during a drawing it filled the card and klein ran out of memory. While klein draws,
+    # a warm-up already loading is stopped and new ones are skipped (ltx_bridge.warm, DRAWING).
+    from .ltx_resident import KEPT, release
+    DRAWING.set()
+    try:
+        KEPT.cancel_preload('card first frame')
+        release('card first frame')
+        from . import processes
+        started = time.monotonic()
+        log_path = Path(run) / 'card-frame.log'
+        with log_path.open('wb') as log:
+            process = processes.popen([python, '-B', '-m', 'freevideo_engine.ltx_card_frame', str(request_path)],
+                                      env=environment, cwd=source, stdin=subprocess.DEVNULL, stdout=log,
+                                      stderr=subprocess.STDOUT, start_new_session=True, supervise=True)
+            try:
+                while process.poll() is None:
+                    if interrupted:
+                        interrupted()
+                    if time.monotonic() - started > TIMEOUT:
+                        raise RuntimeError('klein took longer than %d s' % TIMEOUT)
+                    try:
+                        process.wait(timeout=.25)
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                if process.poll() is None:
+                    processes.stop(process)
+    finally:
+        DRAWING.clear()
     seconds = round(time.monotonic() - started, 1)
     if process.returncode or not out.is_file():
         try:
@@ -433,10 +453,11 @@ def main(argv):
     runner = KleinRunner(None, where=folder())
     loaded = time.monotonic()
     pictures = []
+    each = reference_pixels(request['width'] * request['height'], len(request['images']))
     for path in request['images']:
         picture = Image.open(path).convert('RGB')
-        if picture.width * picture.height > REFERENCE_PIXELS:
-            scale = (REFERENCE_PIXELS / (picture.width * picture.height)) ** .5
+        if picture.width * picture.height > each:
+            scale = (each / (picture.width * picture.height)) ** .5
             picture = picture.resize((max(64, int(picture.width * scale)), max(64, int(picture.height * scale))),
                                      Image.LANCZOS)
         pictures.append(picture)
@@ -448,6 +469,10 @@ def main(argv):
             print(json.dumps(dict(event='card_frame_still_failed', error=repr(error)[:300])), flush=True)
         if still:
             prompt = prompt_for('', request.get('chosen') or [], still=still)
+        import gc
+        import torch
+        gc.collect()
+        torch.cuda.empty_cache()  # what the form's writing left cached is not needed for drawing
     written = time.monotonic()
     image = runner.generate(prompt, width=request['width'], height=request['height'], seed=request['seed'],
                             reference_images=pictures)

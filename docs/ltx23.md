@@ -122,7 +122,15 @@ without naming any object ("on the table", "in the lap") and always kept apart. 
 Theo a cup of tea) that was not enough: his hands were drawn one over the other on three seeds of four, and a cup "on
 the table" that she also held was drawn twice. So the form places each hand on its own ("left hand on the table, right
 hand on the knee", two different places), which gave separate hands on four seeds of four, and a thing someone holds
-is named only in their hands (one cup on three seeds of four). Telling klein
+is named only in their hands (one cup on three seeds of four). In the browser the frame then had one cup in Mia's
+hands and Theo's hands apart, and in the video she hands it across and he drinks.
+
+Two cards bring four reference pictures. At 1024 × 768 each beside a 1440 × 816 frame that is 4.3 million pixels, at
+the edge of a 12 GB card: one run drew in 56 s, two others ran out of memory (the video was then made from the words),
+and where Windows let it spill into shared memory a drawing took 200 s. The frame and its references now share 3
+million pixels, so with three or four references each is made smaller (about 780 × 585 for four); one or two keep
+1024 × 768. The same two cards then drew in 51 s. While klein draws, the Create panel's warm-up does not load the
+video model: one that is loading is stopped, and new ones are skipped until the drawing is done. Telling klein
 which reference is the whole figure and which the face made it draw a split picture, so it is not done.
 
 klein reads a card's name as words. A card called "Photo Test" got a look-alike beside him, or had his face hidden, on

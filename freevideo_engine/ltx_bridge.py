@@ -64,6 +64,10 @@ def warm(level='full', mode='eager', environ=None):
     the text encoder and the video model while the prompt is being written. 'light' and 'conservative' only report:
     reading 30 GB of files into the file cache would only push other things out of memory here."""
     from .ltx_resident import KEPT, keep_seconds
+    from .ltx_card_frame import DRAWING
+    if DRAWING.is_set():
+        # klein is drawing a card frame and needs the card (ltx_card_frame.draw).
+        return dict(warm='skipped', reason='card_frame')
     if level != 'full' or mode == 'conservative':
         return dict(warm='ready' if KEPT.alive() else 'skipped', reason='ltx_full_only')
     from .comfy_bridge import source_root

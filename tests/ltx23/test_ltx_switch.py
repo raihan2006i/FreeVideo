@@ -924,6 +924,43 @@ class CardFrame(unittest.TestCase):
         self.assertIn('ltx_card_frame.wanted(keys, continue_from, environment)', source)
         self.assertIn("state['card_frame'] = dict(error=str(error))", source)
 
+    def test_references_share_a_pixel_budget(self):
+        # Two cards' four pictures at full size beside the frame ran out of a 12 GB card.
+        from freevideo_engine.ltx_card_frame import reference_pixels, REFERENCE_PIXELS
+        frame = 1440 * 816
+        self.assertEqual([reference_pixels(frame, count) for count in (0, 1, 2)], [REFERENCE_PIXELS] * 3)
+        self.assertLess(reference_pixels(frame, 3), REFERENCE_PIXELS)
+        self.assertLessEqual(frame + 4 * reference_pixels(frame, 4), 3.0e6)
+        self.assertEqual(reference_pixels(3.5e6, 4), 256 * 256)
+
+    def test_no_warm_up_while_klein_draws(self):
+        # The Create panel's warm-up loaded the video model during a drawing and klein ran out of memory: a drawing
+        # stops a warm-up that is loading, and new ones are skipped until klein is done, also when it fails.
+        import tempfile
+        from unittest import mock
+        from freevideo_engine import ltx_bridge, ltx_card_frame as f, ltx_resident, processes
+        seen = []
+
+        class Klein:
+            returncode = 1
+
+            def poll(self):
+                seen.append((f.DRAWING.is_set(), ltx_bridge.warm()))
+                return 1
+
+        with tempfile.TemporaryDirectory() as run, \
+                mock.patch.object(f, 'pick', return_value=[dict(name='Mia', kind='character', label='front', path='a')]), \
+                mock.patch.object(ltx_resident.KEPT, 'cancel_preload') as cancel, \
+                mock.patch.object(ltx_resident, 'release') as release, \
+                mock.patch.object(processes, 'popen', return_value=Klein()):
+            with self.assertRaises(RuntimeError):
+                f.draw('Mia waves.', [], dict(width=960, height=544), 1, run, output_directory=run, python='python',
+                       source=run, environment={})
+        cancel.assert_called_once_with('card first frame')
+        release.assert_called_once_with('card first frame')
+        self.assertEqual(seen[0], (True, dict(warm='skipped', reason='card_frame')))
+        self.assertFalse(f.DRAWING.is_set())
+
 
 class SecondCard(unittest.TestCase):
     """Phase 3: one LTX video uses a second card (ltx_devices), and the one-video-per-card pool is off."""
