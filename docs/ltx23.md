@@ -119,8 +119,14 @@ one cup on its saucer and two hands on the table, and in the video the person pi
 on the table" was then drawn clasped, one across the other, and the video smeared the fingers together as it parted
 them; and "one hand near the espresso cup", the cup named a second time, gave a second cup. So the hands are placed
 without naming any object ("on the table", "in the lap") and always kept apart. Telling klein
-which reference is the whole figure and which the face made it draw a split picture, so it is not done. A person can
-still get a look-alike beside them on some seeds. The words klein drew from are saved beside the frame
+which reference is the whole figure and which the face made it draw a split picture, so it is not done.
+
+klein reads a card's name as words. A card called "Photo Test" got a look-alike beside him, or had his face hidden, on
+two seeds of four; the same card called Daniel or Alex was drawn once, with his face, on all four, and "the man" failed
+like "Photo Test". So in klein's words only, each person card goes by a plain first name chosen from its description
+(a woman's, a man's, or a neutral one, never one the prompt already uses); the video's prompt, the card and the page
+keep the real name. A card renamed after its @ mention is still called by the old name in the prompt and is found by
+its description. The words klein drew from, with the stand-in names, are saved beside the frame
 (`card-first-frame.txt`).
 It runs in its own short process after the kept video model gives the card back, so the video model loads again
 afterwards. On the RTX 3060 a 5 s Light video took about 340 s, of which about 60 s is the frame (11 s loading klein,

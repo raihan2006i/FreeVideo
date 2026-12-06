@@ -106,6 +106,9 @@ def pick(rows, output_directory, prompt=''):
     sheet and face."""
     cards, people, places, props = {}, {}, [], []
     words = (prompt or '').lower()
+    # A card renamed after its @ mention is still called by its old name in the prompt, whose definition carries the
+    # card's description (kept up to date, ltx_cards.js withCardWords): it is found by that and goes by the old name.
+    defined = {' '.join(words.split()).lower(): name for name, words in descriptions(prompt).items()}
     for row in rows or ():
         if not isinstance(row, dict) or row.get('kind') != 'image' or not row.get('cast') or not isinstance(row.get('path'), str):
             continue
@@ -114,8 +117,10 @@ def pick(rows, output_directory, prompt=''):
             continue
         card = cards[identity] = card_record(output_directory, identity) or {}
         name = str(card.get('name') or '').strip()
-        if name and words and name.lower() not in words:
-            continue
+        if name and words and not _named(name).search(words):
+            name = defined.get(' '.join(str(card.get('description') or '').split()).strip(' .').lower())
+            if not name:
+                continue
         kind = card.get('kind') if card.get('kind') in ('character', 'setting', 'prop') else 'character'
         found = card_pictures(row, card) or [(other['path'], None) for other in rows if isinstance(other, dict)
                                               and other.get('cast') == identity and other.get('kind') == 'image'
@@ -286,6 +291,41 @@ def prompt_for(prompt, chosen, still=None):
             % (text, ' '.join(lines), acting)).strip()
 
 
+# klein reads a card's name as words: "Photo Test is the person in image 1" drew the card's face on a twin beside him, or
+# hid it, on two seeds of four; the same card called Daniel or Alex was drawn once, with his face, on all four, and
+# "the man" failed like "Photo Test". So klein's words give each person card a plain first name; the video's prompt
+# and the card keep the real one.
+STAND_INS = {'woman': ('Anna', 'Laura', 'Sofia', 'Emma', 'Clara', 'Julia'),
+             'man': ('Daniel', 'Thomas', 'Lucas', 'Martin', 'Peter', 'Oliver'),
+             None: ('Alex', 'Robin', 'Jordan', 'Morgan', 'Casey', 'Riley')}
+WOMAN = re.compile(r'\b(?:woman|women|girl|lady|female|she|her|mother|grandmother|wife|daughter|sister)\b', re.I)
+MAN = re.compile(r'\b(?:man|men|boy|gentleman|male|he|his|father|grandfather|husband|son|brother)\b', re.I)
+
+
+def _named(name):
+    return re.compile(r'(?<![\w])%s(?![\w])' % re.escape(name), re.I)
+
+
+def stand_ins(prompt, chosen):
+    """(prompt, chosen) with each person card's name swapped for a plain first name, chosen by the card's description
+    (a woman's, a man's, or neither) and not one the prompt already uses."""
+    described = {name.lower(): words for name, words in descriptions(prompt).items()}
+    taken, given = (prompt or '').lower(), {}
+    for entry in chosen:
+        name = entry['name']
+        if entry['kind'] != 'character' or not name or name in given:
+            continue
+        words = described.get(name.lower(), '')
+        woman, man = WOMAN.search(words), MAN.search(words)
+        group = 'woman' if woman and not man else 'man' if man and not woman else None
+        given[name] = next((other for other in STAND_INS[group]
+                            if not _named(other).search(taken) and other not in given.values()), name)
+    # Longer names first, so "Ann Lee" is swapped before "Ann".
+    for name in sorted(given, key=len, reverse=True):
+        prompt = _named(name).sub(given[name], prompt)
+    return prompt, [dict(entry, name=given.get(entry['name'], entry['name'])) for entry in chosen]
+
+
 def chosen_rows(chosen):
     """What the klein process needs of the chosen pictures to write its words again."""
     return [dict(name=entry['name'], kind=entry['kind'], label=entry.get('label')) for entry in chosen]
@@ -298,8 +338,9 @@ def draw(prompt, rows, shape, seed, run, *, output_directory, python, source, en
         raise RuntimeError('no card pictures')
     width, height = drawing_size(shape['width'], shape['height'])
     out = Path(run) / 'card-first-frame.png'
-    request = dict(prompt=prompt_for(prompt, chosen), shot=picture_words(prompt, cards=False),
-                   described=descriptions(prompt), chosen=chosen_rows(chosen),
+    words, named = stand_ins(prompt, chosen)
+    request = dict(prompt=prompt_for(words, named), shot=picture_words(words, cards=False),
+                   described=descriptions(words), chosen=chosen_rows(named),
                    images=[entry['path'] for entry in chosen], width=width,
                    height=height, video_width=shape['width'], video_height=shape['height'], seed=int(seed) % 2 ** 32,
                    output=str(out))

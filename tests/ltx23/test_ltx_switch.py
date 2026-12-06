@@ -750,7 +750,7 @@ if __name__ == '__main__':
 class CardFrame(unittest.TestCase):
     """klein draws a card video's first frame (ltx_card_frame)."""
 
-    def card(self, root, identity, name, kind, files):
+    def card(self, root, identity, name, kind, files, description=''):
         import json
         folder = root / 'out' / 'FreeVideo' / '.agent' / 'jobs' / 'cast'
         folder.mkdir(parents=True, exist_ok=True)
@@ -760,7 +760,7 @@ class CardFrame(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b'x')
             images.append(dict(label=label, media=dict(file=file)))
-        (folder / (identity + '.json')).write_text(json.dumps(dict(card=dict(id=identity, name=name, kind=kind,
+        (folder / (identity + '.json')).write_text(json.dumps(dict(card=dict(id=identity, name=name, kind=kind, description=description,
                                                                                 images=images))), encoding='utf-8')
 
     def test_wanted_only_for_cards_without_a_frame(self):
@@ -803,6 +803,21 @@ class CardFrame(unittest.TestCase):
             self.assertIn('anyone else in the picture is a different person', words)
             self.assertNotIn('gulls', words)
 
+    def test_renamed_card_found_by_its_description(self):
+        # Renamed after its @ mention, the card is still "Photo Test" in the prompt; its description finds it.
+        import tempfile
+        from freevideo_engine import ltx_card_frame as f
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.card(root, 'cdan1', 'Daniel', 'character', [('front', 'd1/media.png')], 'A young man in a navy suit.')
+            self.card(root, 'csam1', 'Sam', 'character', [('front', 'b1/media.png')], 'a man with a beard')
+            rows = [dict(kind='image', path=str(root / 'in' / 'd1' / 'media.png'), cast='cdan1'),
+                    dict(kind='image', path=str(root / 'in' / 'b1' / 'media.png'), cast='csam1')]
+            prompt = ('subject_definitions: <Subject 1> is Photo Test: a young man in a navy suit. <Picture 1> shows '
+                      'its appearance.\n\n<Subject 1> sits down. Samantha waves.')
+            chosen = f.pick(rows, root / 'out', prompt)
+            self.assertEqual([(entry['name'], entry['label']) for entry in chosen], [('Photo Test', 'front')])
+
     def test_still_moment_replaces_the_shot(self):
         # klein drew a whole shot's moments at once (three hands, a cup at the mouth and another on the saucer); it
         # draws the rest pose before the actions, made from a form, with no action verbs and each person named once.
@@ -826,6 +841,25 @@ class CardFrame(unittest.TestCase):
         self.assertIn('Also there: a passing friend, who looks nothing like Mia.', with_friend)
         self.assertEqual(f.still_sentence(dict(form, people=[])), '')
         self.assertEqual(f.still_sentence('not a form'), '')
+
+    def test_people_get_plain_names_for_klein(self):
+        from freevideo_engine import ltx_card_frame as f
+        prompt = ('subject_definitions: <Subject 1> is Photo Test: a woman with red hair. <Subject 2> is Theo: an older '
+                  'man with a grey beard. <Subject 3> is Bot 7: a robot.\n\nintegrated_multimodal_description: [Shot 1] '
+                  'Anna waves; Photo Test hands Theo an umbrella near the Harbour; Bot 7 beeps.')
+        chosen = [dict(name='Photo Test', kind='character', label='front', path='a'),
+                  dict(name='Theo', kind='character', label='front', path='b'),
+                  dict(name='Bot 7', kind='character', label=None, path='c'),
+                  dict(name='Harbour', kind='setting', label=None, path='d'),
+                  dict(name='Photo Test', kind='character', label='face', path='e')]
+        words, named = f.stand_ins(prompt, chosen)
+        # Anna is taken by the prompt; a description with no woman or man gets a neutral name; places keep theirs.
+        self.assertEqual([entry['name'] for entry in named], ['Laura', 'Daniel', 'Alex', 'Harbour', 'Laura'])
+        self.assertEqual([entry['path'] for entry in named], ['a', 'b', 'c', 'd', 'e'])
+        self.assertIn('Anna waves; Laura hands Daniel an umbrella near the Harbour; Alex beeps.', words)
+        self.assertIn('is Laura: a woman with red hair', words)
+        self.assertNotIn('Photo Test', words)
+        self.assertEqual(chosen[0]['name'], 'Photo Test')  # the caller's rows keep the real names
 
     def test_drawing_size(self):
         from freevideo_engine.ltx_card_frame import drawing_size
