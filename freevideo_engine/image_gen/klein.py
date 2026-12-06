@@ -76,16 +76,18 @@ def ready(model_root=None):
     return not missing(model_root)
 
 
-def row(model_root=None):
-    """klein's line in the service's model list (service.wan_license_rows adds it in LTX-2.3 mode)."""
+def row(model_root=None, *, downloading=False, bytes_done=0, blocked_by=None, install=None):
+    """klein's line in the service's model list (service.wan_license_rows adds it in LTX-2.3 mode). The download's
+    state comes from the image service, which fetches the files as image_pack's KLEIN_GROUP (image_models.json)."""
     try:
         gone = missing(model_root)
     except Exception:  # noqa: BLE001 - an unreadable folder only reads as not installed
         gone = [name for name, _, _ in FILES]
     left = sum(size for name, size, _ in FILES if name in gone)
-    return dict(id=KLEIN, label=LABEL, available=True, ready=not gone, downloading=False, sizes=['standard', 'high'],
-                max_images=MAX_IMAGES, bytes_total=TOTAL_BYTES, bytes=left, bytes_done=0, bytes_needed=left,
-                shared_bytes=0, blocked_by=None, install=None, license=LICENSE,
+    return dict(id=KLEIN, label=LABEL, available=True, ready=not gone, downloading=bool(downloading) and bool(gone),
+                sizes=['standard', 'high'], max_images=MAX_IMAGES, bytes_total=TOTAL_BYTES, bytes=left,
+                bytes_done=bytes_done, bytes_needed=left, shared_bytes=0, blocked_by=blocked_by,
+                install=None if not gone else install, license=LICENSE,
                 **({} if not gone else dict(unavailable_reason='not_installed')))
 
 

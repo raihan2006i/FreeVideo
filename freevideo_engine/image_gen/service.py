@@ -55,6 +55,7 @@ H3_GROUP = 'h3-image:' + image_pack.default_tier()
 # so anything smaller would read as 0.0 there while the confirmation names a size.
 REMOVE_LEAST = 2 ** 30 // 10
 MOSS_GROUP = image_pack.MOSS_GROUP
+KLEIN_GROUP = image_pack.KLEIN_GROUP  # LTX-2.3 mode only (klein.py)
 MOSS_MAX_SIDE = 2048
 REPORT_LIMIT = 16
 # A point selection's picture stays this long after its last use, and at most this many at once.
@@ -114,17 +115,18 @@ INVALID_ERRORS = frozenset(('invalid_request', 'invalid_prompt', 'invalid_dimens
                             'invalid_layout', 'too_many_boxes', 'layout_too_long')) | LORA_ERRORS
 
 
-def wan_license_rows(rows, model_root=None):
+def wan_license_rows(rows, model_root=None, klein_install=None):
     """Open-model modes (Wan 2.2, LTX-2.3) keep FreeVideo usable commercially: MiniMax H3 Image (its licence excludes
     the UK, EU, US and South Korea) is hidden, and Qwen-Image 2.1 (non-commercial licence) is shown off unless
     FREEVIDEO_ALLOW_NONCOMMERCIAL is set, then labelled non-commercial. LTX-2.3 mode adds FLUX.2 [klein] 4B
-    (Apache-2.0, image_gen/klein.py). In H3 mode the rows are returned unchanged."""
+    (Apache-2.0, image_gen/klein.py), with its download's state (`klein_install`, ImageService._klein_install). In H3
+    mode the rows are returned unchanged."""
     from ..video_model import allow_noncommercial, ltx_mode, open_mode
     if not open_mode():
         return rows
     if ltx_mode():
         from . import klein
-        rows = rows + [klein.row(model_root)]
+        rows = rows + [klein.row(model_root, **(klein_install or {}))]
     kept = []
     for row in rows:
         if row.get('id') == image_model.H3:
@@ -496,6 +498,7 @@ class Service:
         self.pack_installer = None
         self.h3_installer = None
         self.moss_installer = None
+        self.klein_installer = None  # LTX-2.3 mode's FLUX.2 [klein] download
         self.removers = {}  # model id -> image_pack.Installer running or done with 'remove' (settings › image models)
         # Model ids waiting for the other model's download to end; started one by one in memory only.
         self.pack_queue = []
@@ -656,12 +659,26 @@ class Service:
                          else self.pack_row(self.moss_installer, moss_ready, moss_problem)))
         if mac:
             rows[-1]['unavailable_reason'] = 'platform'
-        return wan_license_rows(rows, root)
+        return wan_license_rows(rows, root, klein_install=self._klein_install(root, waiting, active, queued))
+
+    def _klein_install(self, root, waiting, active, queued):
+        """LTX-2.3 mode: FLUX.2 [klein]'s download as its row shows it (klein.row), or None in other modes."""
+        from ..video_model import ltx_mode
+        if not ltx_mode():
+            return None
+        from . import klein
+        ready = klein.ready(root)
+        state = None if ready or self.klein_installer is None else self.klein_installer.state()
+        return dict(downloading=state is not None and state['state'] in ('running', 'paused_for_generation'),
+                    bytes_done=(state or {}).get('done', 0),
+                    blocked_by=active if active not in (None, image_model.KLEIN) and not ready else None,
+                    install=None if ready else queued if image_model.KLEIN in waiting
+                    else self.pack_row(self.klein_installer, ready))
 
     def _active_pack(self):
         """The image model this engine is downloading now (running or waiting for a video), or None."""
         for model, installer in ((image_model.H3, self.h3_installer), (image_model.QWEN, self.pack_installer),
-                                     (image_model.MOSS, self.moss_installer)):
+                                     (image_model.MOSS, self.moss_installer), (image_model.KLEIN, self.klein_installer)):
             if installer is not None and installer.state()['state'] in ('running', 'paused_for_generation'):
                 return model
         return None
@@ -741,7 +758,8 @@ class Service:
         return row
 
     def _pack_installer(self, model, root, engine_root):
-        attribute = {image_model.H3: 'h3_installer', image_model.MOSS: 'moss_installer'}.get(model, 'pack_installer')
+        attribute = {image_model.H3: 'h3_installer', image_model.MOSS: 'moss_installer',
+                     image_model.KLEIN: 'klein_installer'}.get(model, 'pack_installer')
         installer = getattr(self, attribute)
         if installer is None or installer.root != root or installer.engine_root != engine_root:
             options = dict(group=self.model_group(model)) if model != image_model.QWEN else {}
@@ -757,7 +775,7 @@ class Service:
     @staticmethod
     def model_group(model):
         """The installer group of a picture model; None for Qwen-Image, whose files are the default group."""
-        return {image_model.H3: H3_GROUP, image_model.MOSS: MOSS_GROUP}.get(model)
+        return {image_model.H3: H3_GROUP, image_model.MOSS: MOSS_GROUP, image_model.KLEIN: KLEIN_GROUP}.get(model)
 
     def _drain_packs(self):
         """Start each waiting model once the other download has ended; the queue lives in memory only."""
@@ -869,7 +887,13 @@ class Service:
         asking for the second while the first downloads queues it, and it starts when the first ends."""
         engine_root, machine = self.installation()
         root = machine['model_root']
-        if model is not None and model not in image_model.MODELS:
+        if model == image_model.KLEIN:
+            # FLUX.2 [klein] is LTX-2.3 mode's picture model and is fetched only in that mode.
+            from ..video_model import ltx_mode
+            if not ltx_mode():
+                raise ValueError('invalid_request')
+            group = KLEIN_GROUP
+        elif model is not None and model not in image_model.MODELS:
             raise ValueError('invalid_request')
         if model == image_model.H3:
             if sys.platform == 'darwin':
@@ -894,13 +918,14 @@ class Service:
                         self.segment_installer = installer
                     installer.start('install', background=True)
                 return self.info()
-            target = {H3_GROUP: image_model.H3, MOSS_GROUP: image_model.MOSS}.get(group, image_model.QWEN)
+            target = {H3_GROUP: image_model.H3, MOSS_GROUP: image_model.MOSS, KLEIN_GROUP: image_model.KLEIN}.get(group, image_model.QWEN)
             if action == 'cancel':
                 if model is None:
                     target = self._active_pack() or (self.pack_queue[0] if self.pack_queue else image_model.QWEN)
                 if target in self.pack_queue:
                     self.pack_queue.remove(target)
-                installer = {image_model.H3: self.h3_installer, image_model.MOSS: self.moss_installer}.get(target, self.pack_installer)
+                installer = {image_model.H3: self.h3_installer, image_model.MOSS: self.moss_installer,
+                 image_model.KLEIN: self.klein_installer}.get(target, self.pack_installer)
                 if installer is not None:
                     installer.cancel()
             elif target in self.pack_queue:
@@ -920,7 +945,8 @@ class Service:
         return self.info()
 
     def _paused_installer(self, target):
-        installer = {image_model.H3: self.h3_installer, image_model.MOSS: self.moss_installer}.get(target, self.pack_installer)
+        installer = {image_model.H3: self.h3_installer, image_model.MOSS: self.moss_installer,
+                 image_model.KLEIN: self.klein_installer}.get(target, self.pack_installer)
         return installer if installer is not None and installer.state()['state'] == 'paused_for_generation' else None
 
     def media_path(self, name):

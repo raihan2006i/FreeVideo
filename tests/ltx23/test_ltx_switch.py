@@ -790,6 +790,31 @@ class Klein(unittest.TestCase):
     """FLUX.2 [klein] 4B (Apache-2.0) makes card pictures in LTX-2.3 mode only; H3 and Wan modes never list or run it."""
     KLEIN = 'flux2-klein-4b'
 
+    def test_installed_from_the_images_page(self):
+        # FreeVideo's picture-model downloader fetches klein as its own group: the pinned files, both sources, the
+        # hashes klein checks, a notice of its licence; the service starts it in LTX-2.3 mode only.
+        from freevideo_engine.image_gen import image_pack, klein, service
+        rows = image_pack.rows(group=image_pack.KLEIN_GROUP)
+        self.assertEqual([(row['file'], row['bytes'], row['sha256']) for row in rows],
+                         [(klein.FOLDER + '/' + name, size, sha) for name, size, sha in klein.FILES])
+        for row in rows:
+            self.assertEqual((row['repo'], row['revision'], row['model_id']), (klein.REPO, klein.REVISION, klein.KLEIN))
+            self.assertEqual({source['id'] for source in row['sources']}, {'official', 'hf-mirror', 'modelscope'})
+            self.assertIn(klein.REVISION, row['sources'][0]['url'])
+        self.assertIn(b'Apache License', image_pack.NOTICES[image_pack.KLEIN_GROUP][1])
+        # The Qwen-Image group (H3 mode's default download) does not take klein's files.
+        self.assertFalse(any(row['file'].startswith(klein.FOLDER) for row in image_pack.rows()))
+        engine = service.Service.__new__(service.Service)
+        engine.installation = lambda: ('engine', {'model_root': '/nowhere'})
+        for mode in ({}, {video_model.ENV: 'wan22'}):
+            with environment(mode), self.assertRaises(ValueError):
+                engine.pack_action('install', model=self.KLEIN)
+        # Its row shows the download as the page draws it (image_view_models.js modelState).
+        with environment(LTX):
+            going = dict(state='running', done=5, total=10, bytes_per_second=1)
+            row = service.wan_license_rows([], '/nowhere', klein_install=dict(downloading=True, bytes_done=5, install=going))[-1]
+            self.assertEqual((row['downloading'], row['install'], row['bytes_done']), (True, going, 5))
+
     def test_listed_only_in_ltx_mode(self):
         from freevideo_engine.image_gen import service
         rows = [dict(id='minimax-h3-image', ready=True), dict(id='moss-image-sft', ready=True)]

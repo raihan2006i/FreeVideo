@@ -35,6 +35,8 @@ from ..failure_details import (Redactor, image_pack_busy_lock, image_pack_error_
 
 H3_TIERS = ('int8',)
 MOSS_GROUP = 'moss-image'
+# FLUX.2 [klein] 4B, LTX-2.3 mode's picture model (klein.py); the image service fetches it only in that mode.
+KLEIN_GROUP = 'flux2-klein-4b'
 MOSS_ONLY_COMPONENTS = ('transformer', 'tokenizer', 'scheduler', 'license')
 H3_GROUPS = ('h3-image-core', 'h3-text-encoder') + tuple('h3-image-dit-' + tier for tier in H3_TIERS)
 LEDGER = 'download-verified.json'
@@ -183,8 +185,10 @@ def validate_catalog(spec):
         own = {group: spec['groups'].get(group, []) for group in ('segment', 'music', 'stems')}
         h3 = {group: spec['groups'].get(group, []) for group in H3_GROUPS}
         moss = spec['groups'].get(MOSS_GROUP, [])
-        found = image_rows + [row for found in own.values() for row in found] + [row for found in h3.values() for row in found] + moss
-        if (not image_rows or len({r['file'] for r in found}) != len(found) or set(spec['groups']) - {'image', *own, *h3, MOSS_GROUP}
+        klein = spec['groups'].get(KLEIN_GROUP, [])
+        found = image_rows + [row for found in own.values() for row in found] + [row for found in h3.values() for row in found] + moss + klein
+        if (not image_rows or len({r['file'] for r in found}) != len(found) or set(spec['groups']) - {'image', *own, *h3, MOSS_GROUP, KLEIN_GROUP}
+                or any(not row['file'].startswith(KLEIN_GROUP + '/') for row in klein)
                 or any(row['component'] in own for row in image_rows)
                 or any(row['component'] != group for group, found in own.items() for row in found)
                 or any(row['component'] in MOSS_ONLY_COMPONENTS for row in found if row not in moss)):
@@ -411,10 +415,13 @@ H3_NOTICE_TEXT = (b'MiniMax-H3-Image is licensed under the MiniMax-H3-Image Comm
                   b'Copyright \xc2\xa9 2026 MiniMax. All Rights Reserved.\n')
 MOSS_NOTICE_TEXT = (b'MOSS-Image is licensed under the Apache License, Version 2.0 (the LICENSE file in this folder); '
                     b'its VAE is the FLUX.2 small decoder, also Apache-2.0. The weights are published by the OpenMOSS Team.\n')
+KLEIN_NOTICE_TEXT = (b'FLUX.2 [klein] 4B is licensed under the Apache License, Version 2.0 (LICENSE.md in its folder). '
+                     b'The weights are published by Black Forest Labs.\nhttps://huggingface.co/black-forest-labs/FLUX.2-klein-4B\n')
 NOTICES = {'image': ('NOTICE.txt', NOTICE_TEXT), 'h3-image': ('MINIMAX-H3-IMAGE-NOTICE.txt', H3_NOTICE_TEXT), 'segment': ('SAM2-NOTICE.txt', SEGMENT_NOTICE_TEXT),
            'music': ('MUSIC-NOTICE.txt', MUSIC_NOTICE_TEXT),
            'stems': ('STEMS-NOTICE.txt', STEMS_NOTICE_TEXT),
-           'moss-image': ('MOSS-IMAGE-NOTICE.txt', MOSS_NOTICE_TEXT)}
+           'moss-image': ('MOSS-IMAGE-NOTICE.txt', MOSS_NOTICE_TEXT),
+           KLEIN_GROUP: ('FLUX2-KLEIN-NOTICE.txt', KLEIN_NOTICE_TEXT)}
 
 
 def _notice():
@@ -1541,7 +1548,7 @@ def main(argv=None):
     download = commands.add_parser('download')
     download.add_argument('--background', action='store_true')
     download.add_argument('--group', default='image',
-                          type=lambda name: name if name in ('image', 'segment', 'music', 'stems', MOSS_GROUP) or (
+                          type=lambda name: name if name in ('image', 'segment', 'music', 'stems', MOSS_GROUP, KLEIN_GROUP) or (
                               name.startswith('h3-image:') and name[9:] in H3_TIERS) else
                           parser.error('unknown group ' + name))
     download.add_argument('--root', type=Path)

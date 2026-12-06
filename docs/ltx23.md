@@ -256,8 +256,11 @@ weights are about 88 GB.
    Run one FreeVideo at a time on a graphics card. A fast NVMe disk helps: the model is read from disk on every
    cold start.
 
-4. **Card pictures (optional): FLUX.2 [klein] 4B**, about 16 GB. Only the diffusers folders of the pinned revision
-   are needed (not the repo's single-file copy), in the picture models' folder, from FreeVideo's own Python:
+4. **Card pictures (optional): FLUX.2 [klein] 4B**, about 16 GB. On the Images page, choose FLUX.2 [klein] 4B in the
+   model menu and press Install (or Generate): FreeVideo's picture-model downloader fetches the diffusers folders of
+   the pinned revision (from Hugging Face, or its mirrors), checks every file's hash, pauses while a video is made and
+   writes a licence notice beside them. It is offered only in LTX-2.3 mode. To fetch it by hand instead, from
+   FreeVideo's own Python:
 
    ```
    python -c "from huggingface_hub import snapshot_download; snapshot_download('black-forest-labs/FLUX.2-klein-4B', revision='e7b7dc27f91deacad38e78976d1f2b499d76a294', allow_patterns=['model_index.json', 'LICENSE.md', 'scheduler/*', 'text_encoder/*', 'tokenizer/*', 'transformer/*', 'vae/*'], local_dir=r'<FreeVideo engine folder>/models/image_gen/flux2-klein-4b')"
@@ -304,7 +307,9 @@ New files hold the LTX engine; existing files only branch on the switch.
 - `ltx_cast.py`: a card's words in the prompt; `web/ltx_cards.js`: a card picture's "Use as first frame".
 - `ltx_card_frame.py`: the first frame klein draws for a video with cards (run as its own process).
 - `image_gen/klein.py`: FLUX.2 [klein] 4B, the card picture model: its pinned files, its line in the picture
-  models' list, the request checks and the picture worker's runner.
+  models' list, the request checks and the picture worker's runner. Its download is the `flux2-klein-4b` group of
+  `image_gen/image_models.json` (`image_pack.KLEIN_GROUP`), which the image service starts only in LTX-2.3 mode; the
+  Images history gets a klein chip (`web/image_view_history.js`).
 - `agent/open_words.py`: what an assistant reads in LTX mode: the MCP server's instructions and tool descriptions
   (it asks the server's status for `video_model`), and the prompt guide's caption tip.
 
