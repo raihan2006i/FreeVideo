@@ -308,7 +308,14 @@ def capabilities(port, jobs):
         lora_trigger_words=list_triggers(port.folders),
         vlm=vlm, queue=dict(running=len(running), pending=len(pending),
                             agent_active=len(jobs.active())),
-        docs=dict(guide=PREFIX + '/guide', schema=PREFIX + '/schema', openapi=PREFIX + '/openapi.json'))
+        docs=dict(guide=PREFIX + '/guide', schema=PREFIX + '/schema', openapi=PREFIX + '/openapi.json'),
+        **_open_model())
+
+
+def _open_model():
+    """{'video_model': 'ltx23' or 'wan22'} when an open model replaces MiniMax H3 (the MCP server words its tools for it)."""
+    from ..video_model import current, open_mode
+    return {'video_model': current()} if open_mode() else {}
 
 
 def plan(port, value, jobs=None):
@@ -1747,7 +1754,8 @@ def register():
     @guarded
     async def guide(request):
         from .guide import GUIDE
-        return reply(GUIDE)
+        from .open_words import guide as mode_guide  # LTX-2.3 mode: its own caption tip
+        return reply(mode_guide(GUIDE))
 
     @routes.get(PREFIX + '/schema')
     @guarded

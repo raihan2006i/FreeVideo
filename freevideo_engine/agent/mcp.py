@@ -18,6 +18,7 @@ import threading
 import time
 
 from .client import ApiError, Client, DONE
+from . import open_words  # LTX-2.3 mode: its own words in place of MiniMax H3's
 
 JOB_WAIT = 45.  # freevideo_wait only; the other waits keep 25 s. Fewer empty turns, each of which carries the whole context again.
 PROTOCOLS = ('2025-06-18', '2025-03-26', '2024-11-05')
@@ -236,17 +237,18 @@ class Server:
                 except (ApiError, AttributeError):
                     pass
             version = params.get('protocolVersion')
+            self.video_model = open_words.video_model(self.client)
             return dict(protocolVersion=version if version in PROTOCOLS else PROTOCOLS[0],
                         capabilities=dict(tools=dict(listChanged=False), prompts=dict(listChanged=False),
                                           resources=dict(listChanged=False)),
                         serverInfo=dict(name='freevideo', title='FreeVideo', version=__version__),
-                        instructions=INSTRUCTIONS + '\nThis installation\'s interface language is ' + language +
+                        instructions=open_words.instructions(INSTRUCTIONS, self.video_model) + '\nThis installation\'s interface language is ' + language +
                         '; reply to the user in ' + language + ', and follow their language if they switch.')
         if method == 'ping':
             return {}
         if method == 'tools/list':
             if self.tools is None:
-                self.tools = listed_tools()
+                self.tools = open_words.tools(listed_tools(), getattr(self, 'video_model', None))
             return dict(tools=self.tools)
         if method == 'tools/call':
             return self.call(identity, params.get('name'), params.get('arguments') or {},
@@ -260,7 +262,8 @@ class Server:
                 type='text', text=short_drama(params.get('arguments') or {})))])
         if method == 'resources/list':
             return dict(resources=[
-                dict(uri='freevideo://guide', name='guide', title='H3 prompt guide', mimeType='application/json'),
+                dict(uri='freevideo://guide', name='guide', mimeType='application/json',
+                     title=open_words.guide_title('H3 prompt guide', getattr(self, 'video_model', None))),
                 dict(uri='freevideo://schema', name='schema', title='Job JSON Schemas', mimeType='application/json')])
         if method == 'resources/read':
             uri = params.get('uri')

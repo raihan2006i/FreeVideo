@@ -398,6 +398,76 @@ class Prompt(unittest.TestCase):
                          'A neon sign reads "OPEN". No people. No words are spoken.')
 
 
+class AssistantWords(unittest.TestCase):
+    """The MCP server tells an assistant about LTX-2.3, not MiniMax H3, when the server's status says LTX-2.3."""
+
+    def server(self, status):
+        import io
+        from freevideo_engine.agent import mcp
+
+        class Client:
+            root = None
+            name = None
+
+            def capabilities(self):
+                if isinstance(status, Exception):
+                    raise status
+                return status
+
+            def hello(self, via):
+                return {}
+        return mcp.Server(Client(), out=io.StringIO())
+
+    def talk(self, status):
+        import json
+        server = self.server(status)
+        hello = server.dispatch(None, 'initialize', {'protocolVersion': '2025-06-18', 'clientInfo': {'name': 'test'}})
+        tools = server.dispatch(None, 'tools/list', {})['tools']
+        resources = server.dispatch(None, 'resources/list', {})['resources']
+        return hello['instructions'], json.dumps(tools), json.dumps(resources)
+
+    def test_ltx_mode_words(self):
+        instructions, tools, resources = self.talk({'ready': True, 'video_model': 'ltx23'})
+        self.assertIn('LTX-2.3', instructions)
+        self.assertNotIn('MiniMax H3)', instructions)
+        self.assertNotIn('H3 prompt', tools)
+        self.assertNotIn('H3', resources)
+        self.assertIn('LTX-2.3', tools)
+        # H3 is named only where the picture tool says H3 Image is off.
+        import json
+        for tool in json.loads(tools):
+            text = json.dumps(tool)
+            if tool['name'] != 'freevideo_generate_image':
+                self.assertNotIn('H3', text, tool['name'])
+        picture = next(t for t in json.loads(tools) if t['name'] == 'freevideo_generate_image')
+        self.assertIn('off in this mode', picture['inputSchema']['properties']['model']['description'])
+        self.assertNotIn('H3', picture['inputSchema']['properties']['tier']['description'])
+
+    def test_h3_words_stay_without_the_field(self):
+        from freevideo_engine.agent import mcp
+        for status in ({'ready': True}, RuntimeError('server down')):
+            instructions, tools, _ = self.talk(status)
+            self.assertTrue(instructions.startswith(mcp.INSTRUCTIONS))
+            self.assertIn('an H3 prompt', tools)
+
+    def test_guide_caption_tip(self):
+        from freevideo_engine.agent.guide import GUIDE
+        from freevideo_engine.agent.open_words import guide
+        with mock.patch.dict(os.environ, {'FREEVIDEO_VIDEO_MODEL': 'ltx23'}):
+            tips = ' '.join(guide(GUIDE)['dialogue'])
+            self.assertNotIn('end the description with', tips)
+            self.assertIn('do not write "No subtitles"', tips)
+        with mock.patch.dict(os.environ, {'FREEVIDEO_VIDEO_MODEL': ''}):
+            self.assertIs(guide(GUIDE), GUIDE)
+
+    def test_status_names_the_open_model(self):
+        from freevideo_engine.agent import routes
+        with mock.patch.dict(os.environ, {'FREEVIDEO_VIDEO_MODEL': 'ltx23'}):
+            self.assertEqual(routes._open_model(), {'video_model': 'ltx23'})
+        with mock.patch.dict(os.environ, {'FREEVIDEO_VIDEO_MODEL': ''}):
+            self.assertEqual(routes._open_model(), {})
+
+
 class Sound(unittest.TestCase):
     def test_stereo_at_32k(self):
         import numpy as np

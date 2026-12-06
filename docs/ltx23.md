@@ -205,6 +205,8 @@ New files hold the LTX engine; existing files only branch on the switch.
 - `ltx_provision.py`: download, the 4-bit text encoder copy, `machine.json`.
 - `ltx_lora.py`: which LoRAs fit (folder and header check) and applying them as hooks in the worker.
 - `ltx_cast.py`: a card's words in the prompt; `web/ltx_cards.js`: a card picture's "Use as first frame".
+- `agent/open_words.py`: what an assistant reads in LTX mode: the MCP server's instructions and tool descriptions
+  (it asks the server's status for `video_model`), and the prompt guide's caption tip.
 
 Tests (no GPU or model needed), from the repository root with FreeVideo's Python:
 
@@ -243,6 +245,8 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/comfy_media.py` | in LTX mode a reference keeps its card mark, so card pictures are known |
 | `freevideo_engine/chain_runner.py` | a long video's part prompts are written without the card definitions, which then head every part (`ltx_cast.without_cards`) |
 | `freevideo_engine/agent/productions.py` | Autopilot carries a shot's cards in words only (`ltx_cast.autopilot_shot`) |
+| `freevideo_engine/agent/routes.py` | the status names the open model (`video_model`, absent in H3 mode); the guide's caption tip in LTX mode (`open_words.guide`) |
+| `freevideo_engine/agent/mcp.py` | the instructions, tool list and guide title in LTX wording when the status says `ltx23` (`open_words`) |
 | `freevideo_engine/lora_triggers.py` | in LTX mode, trigger words for LoRAs in the `ltx23` folder |
 | `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice, the LoRA tray, cards and @, and lengths over 10 s (made in parts) |
 | `web/cast_library.js` | in LTX mode a character's pictures are uploaded (no picture makers) and a card has a description box |
