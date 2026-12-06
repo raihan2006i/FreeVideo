@@ -563,9 +563,21 @@ class NoH3Weights(unittest.TestCase):
                'comfy_environment', 'comfy_metadata', 'comfy_progress', 'gpu_pool', 'locking', 'ltx_bridge',
                'ltx_cast', 'ltx_devices', 'ltx_generate', 'ltx_lora', 'ltx_resident', 'ltx_worker', 'lora_check', 'lora_triggers',
                'ltx_geometry', 'ltx_prompt', 'monitoring', 'private_refs', 'processes', 'prompt_vlm.receipt',
-               'sampling_progress', 'video_model', 'wan_capabilities', 'wan_generate', 'wan_prompt', 'wan_worker'}
+               'sampling_progress', 'video_model', 'wan_capabilities', 'wan_generate', 'wan_prompt', 'wan_worker',
+               # The card first frame: klein (its own checks are in Klein) and the vendored diffusers' folder name.
+               'ltx_card_frame', 'image_gen', 'image_gen.klein', 'paths'}
     MODULES = ('ltx_bridge.py', 'ltx_generate.py', 'ltx_geometry.py', 'ltx_capabilities.py', 'ltx_prompt.py',
-               'ltx_worker.py', 'ltx_devices.py', 'ltx_resident.py', 'ltx_provision.py', 'ltx_lora.py', 'ltx_cast.py')
+               'ltx_worker.py', 'ltx_devices.py', 'ltx_resident.py', 'ltx_provision.py', 'ltx_lora.py', 'ltx_cast.py',
+               'ltx_card_frame.py')
+
+    def test_card_frame_adds_only_diffusers(self):
+        # ltx_card_frame takes only paths.vdn_root (a folder) and puts only <it>/diffusers/src on the path, not the
+        # VDN code.
+        tree = ast.parse((PACKAGE / 'ltx_card_frame.py').read_text(encoding='utf-8'))
+        names = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module == 'paths'
+                 for alias in node.names}
+        self.assertEqual(names, {'vdn_root'})
+        self.assertIn("vdn_root().resolve() / 'diffusers' / 'src'", (PACKAGE / 'ltx_card_frame.py').read_text(encoding='utf-8'))
 
     def test_imports(self):
         for name in self.MODULES:
@@ -733,6 +745,75 @@ class Klein(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CardFrame(unittest.TestCase):
+    """klein draws a card video's first frame (ltx_card_frame)."""
+
+    def card(self, root, identity, name, kind, files):
+        import json
+        folder = root / 'out' / 'FreeVideo' / '.agent' / 'jobs' / 'cast'
+        folder.mkdir(parents=True, exist_ok=True)
+        images = []
+        for label, file in files:
+            path = root / 'in' / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'x')
+            images.append(dict(label=label, media=dict(file=file)))
+        (folder / (identity + '.json')).write_text(json.dumps(dict(card=dict(id=identity, name=name, kind=kind,
+                                                                                images=images))), encoding='utf-8')
+
+    def test_wanted_only_for_cards_without_a_frame(self):
+        from freevideo_engine import ltx_card_frame as f
+        cards = dict(cards=dict(pictures=2, voices=0))
+        with mock.patch('freevideo_engine.image_gen.klein.ready', return_value=True):
+            self.assertTrue(f.wanted(cards, None, {}))
+            self.assertFalse(f.wanted(dict(cards, first='a.png'), None, {}))
+            self.assertFalse(f.wanted(dict(cards, last='a.png'), None, {}))
+            self.assertFalse(f.wanted(cards, 'previous.mp4', {}))
+            self.assertFalse(f.wanted(cards, None, {f.ENV: '0'}))
+            self.assertFalse(f.wanted({}, None, {}))
+        with mock.patch('freevideo_engine.image_gen.klein.ready', return_value=False):
+            self.assertFalse(f.wanted(cards, None, {}))
+
+    def test_named_cards_front_then_face(self):
+        import tempfile
+        from freevideo_engine import ltx_card_frame as f
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            # Card uploads are all media.png, each in its own folder.
+            self.card(root, 'cmia1', 'Mia', 'character', [('sheet', 'a1/media.png'), ('face', 'a2/media.png'),
+                                                         ('front', 'a3/media.png'), ('back', 'a4/media.png')])
+            self.card(root, 'csam1', 'Sam', 'character', [('front', 'b1/media.png')])
+            self.card(root, 'cport', 'Harbour', 'setting', [('other', 'c1/media.png')])
+            # The mention brought Mia's sheet and face; Sam's row is left from a deleted mention.
+            rows = [dict(kind='image', path=str(root / 'in' / 'a1' / 'media.png'), cast='cmia1'),
+                    dict(kind='image', path=str(root / 'in' / 'a2' / 'media.png'), cast='cmia1'),
+                    dict(kind='image', path=str(root / 'in' / 'b1' / 'media.png'), cast='csam1'),
+                    dict(kind='image', path=str(root / 'in' / 'c1' / 'media.png'), cast='cport')]
+            prompt = ('subject_definitions: <Subject 1> is Mia: a woman. <Picture 1> shows its appearance. '
+                      'setting: Harbour: boats.\n\n<Subject 1> waves. Sound of gulls.')
+            chosen = f.pick(rows, root / 'out', prompt)
+            self.assertEqual([(entry['name'], entry['label']) for entry in chosen],
+                             [('Mia', 'front'), ('Harbour', 'other'), ('Mia', 'face')])
+            self.assertEqual(Path(chosen[0]['path']), root / 'in' / 'a3' / 'media.png')
+            words = f.prompt_for(prompt, chosen)
+            self.assertIn('Mia is the person in image 1 and image 3', words)
+            self.assertIn('The place is the one in image 2', words)
+            self.assertIn('anyone else in the picture is a different person', words)
+            self.assertNotIn('gulls', words)
+
+    def test_drawing_size(self):
+        from freevideo_engine.ltx_card_frame import drawing_size
+        self.assertEqual(drawing_size(960, 544), (1440, 816))
+        self.assertEqual(drawing_size(544, 960), (816, 1440))
+        self.assertEqual(drawing_size(1280, 704), (1280, 704))
+
+    def test_bridge_falls_back_to_words(self):
+        # A klein failure is said in the run and the video is made from the words, as before.
+        source = (PACKAGE / 'ltx_bridge.py').read_text(encoding='utf-8')
+        self.assertIn('ltx_card_frame.wanted(keys, continue_from, environment)', source)
+        self.assertIn("state['card_frame'] = dict(error=str(error))", source)
 
 
 class SecondCard(unittest.TestCase):

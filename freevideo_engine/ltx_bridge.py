@@ -378,6 +378,20 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
                 save(run / 'media.json', extra['media'])
                 from .private_refs import hold
                 hold('video:' + run.name, extra['media'])
+            from . import ltx_card_frame
+            if ltx_card_frame.wanted(keys, continue_from, environment):
+                # Cards and no first frame: klein draws one with the cards' people in it (ltx_card_frame).
+                send_progress({'label': 'Drawing the first frame from the cards (FLUX.2 [klein])',
+                               'timing_phase': 'encoding'})
+                try:
+                    keys['first'], state['card_frame'] = ltx_card_frame.draw(
+                        prompt, extra['media'].get('references'), shape, seed, run, output_directory=output_directory,
+                        python=python, source=source, environment=environment, interrupted=interrupted)
+                except RuntimeError as error:
+                    state['card_frame'] = dict(error=str(error))
+                    logging.warning("[FreeVideo] LTX-2.3: %s; the video uses the cards' words only.", error)
+                    send_progress({'label': "Could not draw the first frame; using the cards' words only"})
+                save(run / 'comfy-request.json', state)
         request = worker_request(prompt, shape, steps, seed, output, run / 'video.engine.json', model,
                                  image=keys.get('first'), last=keys.get('last'), middle=keys.get('middle'),
                                  second_gpu=second.name if second else None, loras=keys.get('loras'))
@@ -400,7 +414,8 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
             state['task'] = task_name(keys)
         if keys.get('cards'):
             from .ltx_cast import NOTE
-            state['cards'] = dict(keys['cards'], note=NOTE)
+            state['cards'] = dict(keys['cards'], note=NOTE if 'seconds' not in (state.get('card_frame') or {}) else
+                                  "LTX-2.3 started from a first frame FLUX.2 [klein] drew from the cards' pictures.")
             logging.info('[FreeVideo] %s', NOTE)
         if keys.get('loras'):
             state['loras'] = [dict(name=Path(row['path']).name, strength=row['strength']) for row in keys['loras']]

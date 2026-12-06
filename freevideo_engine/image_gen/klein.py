@@ -122,11 +122,11 @@ class KleinRunner:
     """The image worker's runner for `flux2-klein-4b`; the same surface as MossRunner."""
     full_card = False
 
-    def __init__(self, pack_dir, *, device='cuda', progress=None):
+    def __init__(self, pack_dir, *, device='cuda', progress=None, where=None):
         import torch
         from diffusers import Flux2KleinPipeline
         progress = progress or (lambda stage, fraction: None)
-        self.folder = folder(Path(pack_dir).parent)
+        self.folder = Path(where) if where else folder(Path(pack_dir).parent)
         self.device = device
         self.last_plan = self.last_stats = None
         progress('load', 0.)

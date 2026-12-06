@@ -98,6 +98,20 @@ its @ mention gives the prompt its new description when it is saved. In the medi
 as the first frame, replacing one already chosen, and the card stays, so its words stay in the prompt. A card picture
 usually has a plain background, so the video starts from that picture.
 
+**Card first frame.** A video with cards and no first or last frame of its own starts from a picture FLUX.2 [klein]
+draws (`ltx_card_frame.py`): the opening moment of the prompt, with each named card's person (front view, then face
+close-up), place and props as klein's reference pictures (four at most), at the video's shape. LTX-2.3 then animates it
+(image to video), so the person keeps the card's face, hair and clothes instead of being drawn from words alone. Only
+cards the prompt names are used (a card's rows stay in the media list after its @ mention is deleted), and each card's
+pictures are read from the card, so its front view is used even when the mention brought only its sheet and face.
+klein is told anyone else in the picture is a different person: without it a "passing friend" got the card's face.
+It runs in its own short process after the kept video model gives the card back, so the video model loads again
+afterwards. On the RTX 3060 a 5 s Light video took about 345 s, of which about 60 s is the frame (11 s loading klein,
+45 s drawing at 1440 × 816). The frame is `card-first-frame.png` in the run's folder and comfy-request.json's
+`card_frame` lists the pictures used. If klein fails the video is made from the words alone, as before, and
+`card_frame` says why. Not used for a continued part (Extend, and a long video's later parts), or with
+`FREEVIDEO_LTX_CARD_FRAME=0`.
+
 Cards work the same way in a long video (each part's prompt opens with the cards' descriptions; the prompt model that
 writes the part prompts gets the story with the names in it), in **Extend**, and in **Autopilot**, where every shot
 carries its people's descriptions in words, as H3 mode does for a shot with its own first frame. A plain Agent request
@@ -227,6 +241,7 @@ New files hold the LTX engine; existing files only branch on the switch.
 - `ltx_provision.py`: download, the 4-bit text encoder copy, `machine.json`.
 - `ltx_lora.py`: which LoRAs fit (folder and header check) and applying them as hooks in the worker.
 - `ltx_cast.py`: a card's words in the prompt; `web/ltx_cards.js`: a card picture's "Use as first frame".
+- `ltx_card_frame.py`: the first frame klein draws for a video with cards (run as its own process).
 - `image_gen/klein.py`: FLUX.2 [klein] 4B, the card picture model: its pinned files, its line in the picture
   models' list, the request checks and the picture worker's runner.
 - `agent/open_words.py`: what an assistant reads in LTX mode: the MCP server's instructions and tool descriptions
