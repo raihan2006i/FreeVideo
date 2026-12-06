@@ -29,7 +29,8 @@ tail. The Create panel hides the controls for them.
 
 **Licences.** Wan mode is meant to be usable commercially, so FreeVideo's picture and sound models are limited to
 permissive ones by default. MiniMax H3 Image is hidden (its licence excludes the UK, EU, US and South Korea).
-Qwen-Image 2.1 and the Bandit Plus sound separation model are for non-commercial use only and are off; set
+Qwen-Image 2.1 and the Bandit Plus sound separation model are for non-commercial use only: Qwen-Image is hidden
+and Bandit Plus is off; set
 `FREEVIDEO_ALLOW_NONCOMMERCIAL=1` to turn them back on for non-commercial work. Pictures are made with MOSS-Image.
 
 **Speed** measured on an RTX 3060 12 GB:

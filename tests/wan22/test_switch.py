@@ -127,7 +127,7 @@ class WanMode(unittest.TestCase):
                 dict(id=image_model.MOSS, ready=True)]
         shown = service.wan_license_rows(rows)
         self.assertNotIn(image_model.H3, [r['id'] for r in shown])
-        self.assertIs(dict((r['id'], r) for r in shown)[image_model.QWEN]['available'], False)
+        self.assertEqual([r['id'] for r in shown], [image_model.MOSS])  # Qwen-Image's licence is non-commercial
         self.assertEqual(service.wan_license_refusal(image_model.H3), 'model_license')
         self.assertEqual(service.wan_license_refusal(image_model.QWEN), 'model_license')
         self.assertIsNone(service.wan_license_refusal(image_model.MOSS))
@@ -136,6 +136,8 @@ class WanMode(unittest.TestCase):
         self.assertFalse(stems.supported(None, system='Windows', total=12))
         with environment(dict(WAN, **{video_model.NONCOMMERCIAL_ENV: '1'})):
             self.assertIsNone(service.wan_license_refusal(image_model.QWEN))
+            self.assertEqual([r['label'] for r in service.wan_license_rows(rows) if r['id'] == image_model.QWEN],
+                             ['Qwen-Image 2.1 (non-commercial)'])
             self.assertTrue(stems.supported(None, system='Windows', total=12))
 
 

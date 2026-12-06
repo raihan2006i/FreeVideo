@@ -117,7 +117,7 @@ INVALID_ERRORS = frozenset(('invalid_request', 'invalid_prompt', 'invalid_dimens
 
 def wan_license_rows(rows, model_root=None, klein_install=None):
     """Open-model modes (Wan 2.2, LTX-2.3) keep FreeVideo usable commercially: MiniMax H3 Image (its licence excludes
-    the UK, EU, US and South Korea) is hidden, and Qwen-Image 2.1 (non-commercial licence) is shown off unless
+    the UK, EU, US and South Korea) is hidden, and so is Qwen-Image 2.1 (non-commercial licence) unless
     FREEVIDEO_ALLOW_NONCOMMERCIAL is set, then labelled non-commercial. LTX-2.3 mode adds FLUX.2 [klein] 4B
     (Apache-2.0, image_gen/klein.py), with its download's state (`klein_install`, ImageService._klein_install). In H3
     mode the rows are returned unchanged."""
@@ -132,9 +132,9 @@ def wan_license_rows(rows, model_root=None, klein_install=None):
         if row.get('id') == image_model.H3:
             continue
         if row.get('id') == image_model.QWEN:
-            row = dict(row, label='Qwen-Image 2.1 (non-commercial)')
             if not allow_noncommercial():
-                row.update(available=False, unavailable_reason='license')
+                continue
+            row = dict(row, label='Qwen-Image 2.1 (non-commercial)')
         kept.append(row)
     return kept
 

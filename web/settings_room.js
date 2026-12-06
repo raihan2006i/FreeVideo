@@ -241,13 +241,15 @@ export async function openSetup(options) {
     more.end.append(logCopy); more.element.hidden = true;
     models.append(hero, more.element);
 
-    // Picture models: both always listed, each with its own state (installed, not installed, downloading, failed).
+    // Picture models: each the engine lists, with its own state (installed, not installed, downloading, failed).
     const imageCard = card(); const imageRows = new Map();
     const imageHead = groupHead(t('Image models', '图像模型'), el('span', '', ''));
     const IMAGE_WORDS = {
         'minimax-h3-image': t('Default for the image view; clear lettering in images', '图像视图默认模型，图中文字清晰'),
         'qwen-image-2.1-turbo': t('Another look, up to about 4 MP', '另一种画风，最大约 4 MP'),
         'moss-image-sft': t('Images from a text prompt, up to about 4 MP', '根据文字提示出图，最大约 4 MP'),
+        // LTX-2.3 mode only (the engine lists it there).
+        'flux2-klein-4b': t('Character card pictures and first frames from cards', '角色卡图片，以及由角色卡生成的首帧'),
     };
     for (const model of IMAGE_MODELS) {
         const r = row({iconName: 'img', title: model.short, sub: IMAGE_WORDS[model.id] || '', cls: 'st-mrow'}); holdNamesIn(r.title);
@@ -1059,6 +1061,8 @@ export async function openSetup(options) {
         for (const [id, item] of imageRows) {
             const s = modelState(imageInfo, id);
             const {row: r, size, chip, act, meter} = item;
+            // A model the engine leaves out (an open-model mode hides one for its licence) has no row here either.
+            r.element.hidden = Boolean(imageInfo?.models) && !imageInfo.models.some(m => m.id === id);
             r.element.dataset.state = s.state; r.element.removeAttribute('aria-disabled');
             chip.hidden = act.hidden = meter.hidden = true; r.sub.className = '';
             r.sub.textContent = IMAGE_WORDS[id] || '';
@@ -1100,7 +1104,9 @@ export async function openSetup(options) {
                 act.onclick = () => imageAction(id, 'install');
                 tip(act, s.resume ? t('Resume', '继续') : t('Install', '安装'), t('Download this image model', '下载这个图像模型'));
             } else if (s.state === 'unavailable') {
-                r.sub.textContent = t('Needs an NVIDIA graphics card', '需要 NVIDIA 显卡'); r.element.setAttribute('aria-disabled', 'true');
+                r.sub.textContent = s.row?.unavailable_reason === 'license' ? t('Off: non-commercial licence', '已关闭：非商用许可')
+                    : t('Needs an NVIDIA graphics card', '需要 NVIDIA 显卡');
+                r.element.setAttribute('aria-disabled', 'true');
             } else r.sub.textContent = t('Checking…', '正在检查…');
             act.disabled = imageBusy;
             holdNamesIn(r.sub);

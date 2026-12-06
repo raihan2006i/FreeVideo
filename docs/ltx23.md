@@ -29,7 +29,7 @@ the text reads (it is the text that counts, not this summary):
 - Sharing the weights (or a changed copy) means passing on the licence and its use restrictions.
 
 Like Wan mode, LTX mode keeps FreeVideo's picture and sound models to permissive ones by default (MiniMax H3 Image
-hidden; Qwen-Image 2.1 and Bandit Plus off unless `FREEVIDEO_ALLOW_NONCOMMERCIAL=1`). Card pictures are made with
+always hidden; Qwen-Image 2.1 hidden and Bandit Plus off unless `FREEVIDEO_ALLOW_NONCOMMERCIAL=1`). Card pictures are made with
 **FLUX.2 [klein] 4B** (Apache-2.0); its larger 9B sibling is non-commercial and is not used.
 
 ## What LTX-2.3 mode does

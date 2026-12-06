@@ -267,6 +267,7 @@ class LtxMode(unittest.TestCase):
                 dict(id=image_model.MOSS, ready=True)]
         shown = service.wan_license_rows(rows)
         self.assertNotIn(image_model.H3, [r['id'] for r in shown])
+        self.assertNotIn(image_model.QWEN, [r['id'] for r in shown])
         self.assertEqual(service.wan_license_refusal(image_model.H3), 'model_license')
         self.assertEqual(image_model.choose(dict(models=shown)), image_model.MOSS)
 
