@@ -72,7 +72,7 @@ const pictureShape = shapeOf;
 // A size with the ratio at about the tier's area, in steps of 32 (kept for callers of the two-tier page).
 export function imageSize(ratio, tier = 'standard', same = null, model = '') {
     const [w, h] = (ratio === 'same' && same ? [same.width, same.height] : ratio.split(':').map(Number));
-    const areas = model === 'minimax-h3-image' ? H3_AREAS : model === 'moss-image-sft' ? MOSS_AREAS : BLANK_CANVAS_AREAS;
+    const areas = model === 'minimax-h3-image' ? H3_AREAS : model === 'moss-image-sft' || model === 'flux2-klein-4b' ? MOSS_AREAS : BLANK_CANVAS_AREAS;
     const side = areas[tier] || areas.standard;
     const scale = Math.sqrt(side * side / (w * h));
     const step = model === 'moss-image-sft' ? 16 : 32;
@@ -779,7 +779,7 @@ export function openImageView(node, {studio = null, client: given = null, poll =
     const subject = number => t('Subject {number}', '主体 {number}', { number });
     // Each model row says how many pictures it takes; the strip holds as many as the most generous one.
     // Until the engine answers, each model's usual reference count, so the strip has its final height from the first frame.
-    const USUAL_CAPS = {'minimax-h3-image': 16, 'qwen-image-2.1-turbo': 4, 'moss-image-sft': 0};
+    const USUAL_CAPS = {'minimax-h3-image': 16, 'qwen-image-2.1-turbo': 4, 'moss-image-sft': 0, 'flux2-klein-4b': 4};
     function cap_(m) { if (!info?.models) return USUAL_CAPS[m.id] || 0; const n = Number(info.models.find(r => r.id === m.id)?.max_images); return Number.isInteger(n) && n > 0 ? n : 0; }
     const most = () => Math.max(0, ...IMAGE_MODELS.map(cap_));
     const over = () => Math.max(0, references.length - cap_(model));

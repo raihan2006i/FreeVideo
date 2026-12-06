@@ -6,13 +6,16 @@ import { el, t, tip } from './image_view_ui.js';
 
 export const SNAP = 32;
 export const MP = 1e6;
-export const H3 = 'minimax-h3-image', QWEN = 'qwen-image-2.1-turbo', MOSS = 'moss-image-sft';
+export const H3 = 'minimax-h3-image', QWEN = 'qwen-image-2.1-turbo', MOSS = 'moss-image-sft', KLEIN = 'flux2-klein-4b';
 export const RANGES = Object.freeze({
     [H3]: Object.freeze({minArea: 2048 * 2048, maxArea: 4096 * 4096, minSide: 256, maxSide: 8192, step: .5 * MP,
         presets: Object.freeze({standard: 2048 * 2048, high: 4096 * 4096})}),
     [QWEN]: Object.freeze({minArea: 0, maxArea: Infinity, minSide: 256, maxSide: 2048, step: .1 * MP,
         presets: Object.freeze({standard: 1024 * 1024, high: 1280 * 1280})}),
     [MOSS]: Object.freeze({minArea: 0, maxArea: 2048 * 2048, minSide: 256, maxSide: 2048, step: .1 * MP,
+        presets: Object.freeze({standard: 1024 * 1024, high: 2048 * 2048})}),
+    // FLUX.2 [klein] 4B (LTX-2.3 mode): each side 256 to 2048, as MOSS-Image.
+    [KLEIN]: Object.freeze({minArea: 0, maxArea: 2048 * 2048, minSide: 256, maxSide: 2048, step: .1 * MP,
         presets: Object.freeze({standard: 1024 * 1024, high: 2048 * 2048})}),
 });
 export const RATIOS = Object.freeze(['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3']);

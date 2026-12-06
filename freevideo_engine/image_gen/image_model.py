@@ -69,7 +69,8 @@ def choose(info, remembered_model=None):
 
 def size(model, aspect, tier='standard'):
     """Width and height for an aspect at a tier: H3 Image at 4 or 16 MP in steps of 32, else None (Qwen's table)."""
-    if model == MOSS:
+    if model in (MOSS, KLEIN):
+        # FLUX.2 [klein] (LTX-2.3 mode) takes MOSS-Image's sizes: 1 or 4 MP, each side 256 to 2048.
         ratio_w, ratio_h = RATIOS[aspect]
         side = MOSS_AREAS.get(tier, MOSS_AREAS['standard'])
         scale = math.sqrt(side * side / (ratio_w * ratio_h))

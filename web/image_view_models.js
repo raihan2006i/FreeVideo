@@ -11,13 +11,18 @@ export const IMAGE_MODELS = Object.freeze([
     {id: 'minimax-h3-image', name: 'MiniMax H3 Image', short: 'H3 Image'},
     {id: 'qwen-image-2.1-turbo', name: 'Qwen-Image 2.1', short: 'Qwen-Image 2.1'},
     {id: 'moss-image-sft', name: 'MOSS-Image', short: 'MOSS-Image'},
+    // LTX-2.3 mode's picture model (Apache-2.0); the engine lists it only there (image_gen/klein.py).
+    {id: 'flux2-klein-4b', name: 'FLUX.2 [klein] 4B', short: 'FLUX.2 klein'},
 ]);
+// The models the menu shows: those the engine lists (all three, unless an open-model mode leaves one out by its
+// licence); every one while the engine has not answered.
+export const listedModels = info => IMAGE_MODELS.filter(m => !info?.models || info.models.some(r => r.id === m.id));
 
 // One model row from the engine's info as a state the page can draw. `info` absent: still asking.
 export function modelState(info, id) {
     if (!info) return {state: 'checking'};
     const row = info.models?.find(m => m.id === id);
-    if (!row || row.available === false) return {state: info.models ? 'unavailable' : 'checking'};
+    if (!row || row.available === false) return {state: info.models ? 'unavailable' : 'checking', row};
     if (row.ready) return {state: 'ready', row};
     // The engine is re-checking files that are already there: they are being verified, not missing.
     if (row.checking && !row.install?.state) return {state: 'downloading', row, total: row.bytes_total || 0, done: 0, fraction: 0, verifying: true, unknown: true, paused: false, rate: 0};
@@ -61,7 +66,8 @@ export function statusLine(state) {
     case 'downloading': return state.paused ? t('Paused', '已暂停') : state.verifying ? verifyText(state) : `${Math.floor(state.fraction * 100)}%`;
     case 'failed': return t('Download failed. Retry to continue.', '下载失败，请重试以继续。');
     case 'missing': return downloadText(state);
-    case 'unavailable': return t('Needs an NVIDIA graphics card', '需要 NVIDIA 显卡');
+    case 'unavailable': return state.row?.unavailable_reason === 'license' ? t('Off: non-commercial licence', '已关闭：非商用许可')
+        : t('Needs an NVIDIA graphics card', '需要 NVIDIA 显卡');
     default: return t('Checking…', '正在检查…');
     }
 }
@@ -80,7 +86,8 @@ function useOf(model, state) {
         downloading: state.paused ? pausedText(state) : state.verifying ? (state.unknown ? t('Verifying the files; usable when done', '正在校验文件，完成后可以使用') : t('Verifying the files {percent}%; usable when done', '正在校验文件 {percent}%，完成后即可使用', { percent: Math.floor(state.fraction * 100) })) : t('Downloading {percent}%; usable when done', '正在下载 {percent}%，完成后即可使用', { percent: Math.floor((state.fraction || 0) * 100) }),
         // The engine's sentence ends with its own full stop; the other states have none, and the tips add one after it.
         failed: state.reason ? String(state.reason).replace(/[.。]\s*$/, '') : t('The download stopped; choose "Retry"', '下载已中断，请点击“重试”'),
-        unavailable: model.id === 'moss-image-sft' ? t('MOSS-Image needs an NVIDIA graphics card, which this computer does not have. Choose another model', 'MOSS-Image 需要 NVIDIA 显卡，这台电脑没有。请选别的模型')
+        unavailable: state.row?.unavailable_reason === 'license' ? t('Its licence does not allow commercial use, so it is off in this mode. Choose another model', '它的许可不允许商用，此模式下已关闭。请选别的模型')
+            : model.id === 'moss-image-sft' ? t('MOSS-Image needs an NVIDIA graphics card, which this computer does not have. Choose another model', 'MOSS-Image 需要 NVIDIA 显卡，这台电脑没有。请选别的模型')
             : t('This model needs an NVIDIA graphics card, which this computer does not have. Choose another model', '这个模型需要 NVIDIA 显卡，这台电脑没有。请选别的模型'),
         checking: t('Asking the engine', '正在询问引擎'),
     }[state.state];
@@ -98,7 +105,7 @@ export function modelPicker({host, onPick, onInstall, onPause}) {
     root.append(trigger, action, bar);
     const list = el('div', 'fv-iv-mlist fv-glass fv-g3'); list.hidden = true; list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', t('Model', '模型'));
     let last = {info: null, chosen: '', pending: false};
-    const states = () => IMAGE_MODELS.map(model => ({model, state: modelState(last.info, model.id)}));
+    const states = () => listedModels(last.info).map(model => ({model, state: modelState(last.info, model.id)}));
     function open() {
         paintList(); list.hidden = false; trigger.setAttribute('aria-expanded', 'true');
         (host || document.body).append(list); place();

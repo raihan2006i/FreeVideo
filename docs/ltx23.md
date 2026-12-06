@@ -272,7 +272,8 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `web/cast_library.js` | in LTX mode a card has a description box, the photo and AI makers need klein installed, and scenes get no picture LoRAs |
 | `web/cast_generate.js`, `cast_photo.js` | klein (listed only in LTX mode) makes every view; klein installed counts as the picture models being there; no LoRA picker |
 | `freevideo_engine/image_gen/service.py` | LTX mode lists klein (`wan_license_rows`), refuses it in other modes, gives a picture that names no model to klein, and plans it in its worker like MOSS |
-| `freevideo_engine/image_gen/image_model.py`, `worker.py` | `known()` accepts klein in LTX mode only and the default choice is klein there; the worker's runner for it |
+| `freevideo_engine/image_gen/image_model.py`, `worker.py` | `known()` accepts klein in LTX mode only and the default choice is klein there; klein's sizes (MOSS-Image's); the worker's runner for it |
+| `web/image_view_models.js`, `image_view_size.js`, `image_view.js` | the Images tab lists only the models the engine lists (klein in LTX mode; H3 Image left out), says a licence-off model is off for its licence, and gives klein MOSS's sizes and 4 references |
 | `web/library.js`, `studio.js` | a work's title (Creations, and the bar under the Create panel's player) is the scene's words with card names, not the raw `subject_definitions:` prompt (`ltx_cards.readablePrompt`) |
 | `web/lora_check.js` | the words for a LoRA outside the `ltx23` folder |
 
