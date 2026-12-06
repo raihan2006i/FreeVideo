@@ -181,6 +181,9 @@ class LtxMode(unittest.TestCase):
         with environment({video_model.ENV: 'ltx23'}):
             self.assertEqual(option(off), {'card_frame': False})
             self.assertEqual(option({}), {})
+            # An Agent job's own card_frame false rides in its run notes (agent/jobs.py).
+            self.assertEqual(option({}, {'freevideo_agent': {'job': 'j1', 'card_frame': False}}), {'card_frame': False})
+            self.assertEqual(option({}, {'freevideo_agent': {'job': 'j1'}}), {})
             with mock.patch('freevideo_engine.ltx_cast.klein_frames', return_value=True):
                 self.assertIs(ltx_capabilities.page_settings()['card_frame'], True)
         with environment({}):
@@ -225,6 +228,12 @@ class LtxMode(unittest.TestCase):
             self.assertEqual(lc.agent_estimate(first, chain, cards=2)[0], words)  # its own first frame: no klein
             panel = lambda task: lc.build(None, size=(960, 544), task=task)['tiers']
             self.assertNotEqual(panel('ref2va'), panel('t2va'))
+            # card_frame false: the cards' words only, timed so.
+            quick = specs.normalize({'kind': 'generate', 'prompt': 'x', 'aspect': '16:9', 'megapixels': .5, 'seconds': 5,
+                                     'quality': 'light', 'media': {'references': cards}, 'card_frame': False})
+            self.assertIs(quick['card_frame'], False)
+            self.assertNotIn('card_frame', spec)
+            self.assertEqual(lc.agent_estimate(quick, chain, cards=2), (words, waited))
         with environment({video_model.ENV: 'ltx23'}), mock.patch('freevideo_engine.ltx_cast.klein_frames', return_value=False):
             self.assertEqual(lc.agent_estimate(spec, chain, cards=2)[0], words)
 
@@ -428,6 +437,16 @@ class Cards(unittest.TestCase):
             # Its own first frame, a continued shot, or no klein: words only, as before.
             for other, continues in ((dict(shot, first=dict(file='f.png')), False), (shot, True)):
                 self.assertEqual(ltx_cast.autopilot_cast(drama.cast_references, play, other, cards, continues=continues)['references'], [])
+            # A screenplay with card_frame false: every shot in words; the screenplay check takes only true or false.
+            def paths(value):
+                try:
+                    drama.check(dict(play, shots=[dict(shot, id='a', action='x')], card_frame=value))
+                except drama.Screenplay as error:
+                    return [row['path'] for row in error.problems]
+                return []
+            self.assertNotIn('/card_frame', paths(False))
+            self.assertIn('/card_frame', paths('no'))
+            self.assertEqual(ltx_cast.autopilot_cast(drama.cast_references, dict(play, card_frame=False), shot, cards)['references'], [])
         with environment({video_model.ENV: 'ltx23'}), mock.patch.object(ltx_cast, 'klein_frames', return_value=False):
             self.assertEqual(ltx_cast.autopilot_cast(drama.cast_references, play, shot, cards)['references'], [])
         with environment({}):  # H3 mode: drama.cast_references unchanged, voices and all

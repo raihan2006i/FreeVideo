@@ -2009,7 +2009,8 @@ class Jobs:
             if row.get('_cancel'):
                 raise JobError('cancelled', 'Cancelled before it started')
             extra = {'extra_pnginfo': {'freevideo_agent': dict(job=row['id'], label=spec.get('label'),
-                     project=spec.get('project'), client=row.get('client'), api_version=1)}}
+                     project=spec.get('project'), client=row.get('client'), api_version=1,
+                     **({'card_frame': False} if spec.get('card_frame') is False else {}))}}  # LTX-2.3: klein off
             if spec.get('refine_from'):
                 return graph, extra, node
             else:

@@ -165,8 +165,9 @@ The Create panel's **Advanced** section has a switch, **Draw first frame from ca
 is installed and the variable is not 0. It is on by default; turned off, the panel's videos use the cards' names and
 descriptions only (about 3 to 4 minutes quicker, and LTX-2.3 frames the shot freely), and comfy-request.json's
 `card_frame` says it was off. The choice is kept with the generate node (`freevideo_ltx_card_frame` in its properties)
-and saved with the project. Autopilot and Agent jobs do not read it; `FREEVIDEO_LTX_CARD_FRAME=0` turns klein's frame
-off for them too.
+and saved with the project. Agent and Autopilot have their own: a video job's `card_frame` (default true; false keeps
+the cards' words only, also in /plan's time), and a screenplay's `card_frame: false`, which keeps every shot of the film
+in words. `FREEVIDEO_LTX_CARD_FRAME=0` turns it off for all of them.
 
 Cards work the same way in a long video (each part's prompt opens with the cards' descriptions; the prompt model that
 writes the part prompts gets the story with the names in it), in **Extend**, and in **Autopilot**, where every shot
@@ -345,7 +346,7 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/chain_runner.py` | a long video's part prompts are written without the card definitions, which then head every part (`ltx_cast.without_cards`) |
 | `freevideo_engine/agent/productions.py` | Autopilot carries a shot's cards in words, and a fresh shot's card pictures for klein (`ltx_cast.autopilot_cast`); a film counts the models' loading once, and a new film's join as 10 s |
 | `freevideo_engine/comfy_nodes.py`, `comfy_bridge.py` | the Create panel's card-frame switch reaches the LTX bridge (`card_frame=False`), only when it is off and only in LTX mode |
-| `freevideo_engine/agent/schema.py`, `agent/jobs.py` | a video job's reference may name its card (`cast`); in LTX mode the job passes it on, as the media list does for an @ mention, for klein's first frame |
+| `freevideo_engine/agent/schema.py`, `agent/spec.py`, `agent/jobs.py`, `agent/drama.py` | a video job's reference may name its card (`cast`); in LTX mode the job passes it on, as the media list does for an @ mention, for klein's first frame. A video job's `card_frame` and a screenplay's `card_frame` turn klein's frame off; the job's choice rides in its run notes (`freevideo_agent`) to the node |
 | `freevideo_engine/agent/comfy.py`, `agent/forecast.py` | the agent API reads LTX's own capability table (the H3 cache is empty in this mode) and times a generation with `ltx_capabilities.agent_estimate` |
 | `freevideo_engine/agent/routes.py` | the status names the open model (`video_model`, absent in H3 mode); the guide's caption tip in LTX mode (`open_words.guide`) |
 | `freevideo_engine/agent/mcp.py` | the instructions, tool list and guide title in LTX wording when the status says `ltx23` (`open_words`) |

@@ -123,9 +123,11 @@ def autopilot_cast(resolve, play, shot, cards, *, continues=False):
     can draw card first frames: no first frame or pictures of its own and not continuing the previous shot. That shot
     carries its people's card pictures, each marked with its card (`cast`), so the video starts from a frame FLUX.2
     [klein] draws with them in it (ltx_card_frame), as a Create panel video with @ mentioned cards does. Voices are left
-    out: LTX-2.3 cannot use them. In any other mode this is resolve itself."""
+    out: LTX-2.3 cannot use them. A screenplay with card_frame false keeps every shot in words. In any other mode this
+    is resolve itself."""
     from .video_model import ltx_mode
     if (not ltx_mode() or not isinstance(shot, dict) or continues or shot.get('first') is not None
+            or (isinstance(play, dict) and play.get('card_frame') is False)
             or shot.get('references') is not None or not klein_frames()):
         return resolve(play, autopilot_shot(shot), cards, continues=continues)
     silent = {identity: dict(card, voice=None) if isinstance(card, dict) else card for identity, card in cards.items()}

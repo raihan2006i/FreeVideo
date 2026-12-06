@@ -107,6 +107,8 @@ def check(play, single_seconds=BLOCK_SECONDS):
                 validate(specs._text, person[field], path + '/' + field, 20000, empty=True)
         if 'card' in person and (not isinstance(person['card'], str) or not CARD.fullmatch(person['card'])):
             problem(path + '/card', 'must be a cast card ID like c0123456789ab')
+    if 'card_frame' in play and not isinstance(play['card_frame'], bool):
+        problem('/card_frame', 'must be true or false')
     for field in ('title', 'style', 'music', 'language'):
         if field in play:
             validate(specs._text, play[field], '/' + field, 20000, empty=True)

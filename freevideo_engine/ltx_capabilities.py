@@ -90,10 +90,10 @@ def agent_estimate(spec, chain, cards=None):
 
 def card_frame(spec):
     """Whether an agent video job starts from a frame klein draws (ltx_card_frame.wanted): every reference names its
-    card, no first or last frame, not a continued part, and klein can draw."""
+    card, no first or last frame, not a continued part, card_frame not false, and klein can draw."""
     media = (spec or {}).get('media') or {}
     references = media.get('references') or []
-    if (not references or media.get('first') or media.get('last') or (spec or {}).get('continue_from')
+    if ((spec or {}).get('card_frame') is False or not references or media.get('first') or media.get('last') or (spec or {}).get('continue_from')
             or not all(isinstance(item, dict) and item.get('cast') for item in references)):
         return False
     from .ltx_cast import klein_frames

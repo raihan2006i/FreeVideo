@@ -400,7 +400,8 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
                     send_progress({'label': "Could not draw the first frame; using the cards' words only"})
                 save(run / 'comfy-request.json', state)
             elif not card_frame and (keys.get('cards') or {}).get('pictures'):
-                state['card_frame'] = dict(off='Turned off in the Create panel; the video uses the cards\' words only.')
+                state['card_frame'] = dict(off='Turned off (Create panel switch, or card_frame false); the video '
+                                                'uses the cards\' words only.')
         request = worker_request(prompt, shape, steps, seed, output, run / 'video.engine.json', model,
                                  image=keys.get('first'), last=keys.get('last'), middle=keys.get('middle'),
                                  second_gpu=second.name if second else None, loras=keys.get('loras'))

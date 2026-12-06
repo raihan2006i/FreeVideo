@@ -221,6 +221,10 @@ def generate(*, local=False):
         release_gpu_after={'type': 'boolean', 'default': False},
         refine_from=nullable({'oneOf': [JOB, SAVED]}), force_regenerate={'type': 'boolean', 'default': False},
         continue_from={'oneOf': [obj({'from_job': JOB}, ('from_job',)), obj({'library': SAVED}, ('library',))]},
+        card_frame={'type': 'boolean', 'default': True, 'description':
+            'LTX-2.3 mode: with card pictures (references naming their cast card) and no first or last frame, FLUX.2 '
+            '[klein] draws the first frame with the people on the cards. false: the cards\' names and descriptions '
+            'only, about 3 to 4 minutes quicker. Other modes ignore it.'},
         first_frame_reference={'type': 'boolean', 'default': False, 'description':
             'Reduces drift over a continued video: every continuing part also sees the first frame of the whole '
             'video. It holds framing and motion close to that frame.'},
@@ -721,7 +725,8 @@ SCREENPLAY = {'type': 'object', 'description': (
     'cast: [character keys], lines: [{who: character key, line, how}], '
     'continue: true to carry on from the previous shot, scene: a key of blocking, blocking: this shot\'s own blocking, continuity: {character key or "set": this shot\'s own row}}]; '
     'outline: {beats: [{what happens, why}]}, shown to the user before shooting; blocking: {scene: who stands or sits where, faces whom, where the camera is}; '
-    'continuity: {character key or "set": clothes, props, place}; also title, style, aspect, quality; a whole-film score is not written here but imported onto a sound track.')}
+    'continuity: {character key or "set": clothes, props, place}; also title, style, aspect, quality; a whole-film score is not written here but imported onto a sound track; '
+    'card_frame: false (LTX-2.3 mode) starts no shot from a first frame FLUX.2 [klein] draws from the cards, only their words, quicker.')}
 
 
 PIECES = dict(type='array', minItems=1, maxItems=24, description=(

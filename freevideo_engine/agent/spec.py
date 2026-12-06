@@ -279,6 +279,8 @@ def normalize(value, *, port=None):
                 result['continue_from'] = dict(value['continue_from'])
             if value['first_frame_reference']:
                 result['first_frame_reference'] = True
+            if value.get('card_frame') is False:
+                result['card_frame'] = False  # LTX-2.3 mode: no klein first frame (ltx_card_frame)
             if value.get('part_prompts'):
                 result['part_prompts'] = list(value['part_prompts'])
             result['loras'] = [dict(name=row, strength=1.) if isinstance(row, str) else {'strength': 1., **row}
