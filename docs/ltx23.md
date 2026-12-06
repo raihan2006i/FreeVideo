@@ -106,7 +106,9 @@ upload slots. klein makes every view (H3 Image and Qwen-Image are not used), tak
 the picker) and does not draw described clothes as a separate picture first; a masked repaint is drawn whole and only
 the masked part kept. On an RTX 3060 a close-up or front takes about 25-35 s, and a side or back, which read three
 pictures at 832 × 1472, about 90 s. The card prompts' checklist mention of glasses is left out for klein
-(`klein.words`): naming glasses made it draw them on a person without.
+(`klein.words`): naming glasses made it draw them on a person without. klein's VAE works in tiles, and a picture that fails
+because the card is nearly full (out of memory, or a cuDNN execution failure) is drawn once more: the card also draws
+the desktop, and three references at 832 × 1472 filled it once.
 
 ## Speed and memory
 

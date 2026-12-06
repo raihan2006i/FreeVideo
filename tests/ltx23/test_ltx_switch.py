@@ -649,6 +649,12 @@ class Klein(unittest.TestCase):
                 klein.check_request(value, size)
             self.assertEqual(str(caught.exception), code)
 
+    def test_retried_only_when_short_of_memory(self):
+        from freevideo_engine.image_gen.klein import short_of_memory
+        self.assertTrue(short_of_memory(RuntimeError('cuDNN error: CUDNN_STATUS_EXECUTION_FAILED_CUDART')))
+        self.assertTrue(short_of_memory(RuntimeError('CUDA out of memory. Tried to allocate 2.00 GiB')))
+        self.assertFalse(short_of_memory(RuntimeError('mat1 and mat2 shapes cannot be multiplied')))
+
     def test_pinned_files(self):
         from freevideo_engine.image_gen import klein
         self.assertEqual(len(klein.REVISION), 40)

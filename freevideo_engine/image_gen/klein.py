@@ -110,6 +110,14 @@ def check_request(value, dimensions):
         raise ValueError('too_many_images')
 
 
+def short_of_memory(error):
+    """An error that a nearly full card gives: out of memory, or cuDNN failing to run (or to find room for) a kernel."""
+    text = str(error)
+    return (type(error).__name__ == 'OutOfMemoryError' or 'out of memory' in text.lower()
+            or 'CUDNN_STATUS_EXECUTION_FAILED' in text or 'CUDNN_STATUS_ALLOC_FAILED' in text
+            or 'CUDNN_STATUS_INTERNAL_ERROR' in text)
+
+
 class KleinRunner:
     """The image worker's runner for `flux2-klein-4b`; the same surface as MossRunner."""
     full_card = False
@@ -126,6 +134,9 @@ class KleinRunner:
         # Each part goes to the card while it works: the text encoder (8 GB) and the transformer (7.8 GB) do not fit
         # a 12 GB card together.
         self.pipe.enable_model_cpu_offload(device=device)
+        # Reference pictures and the result go through the VAE in tiles: three references at 832 x 1472 beside the
+        # transformer filled a 12 GB card that also draws the desktop (a cuDNN failure while encoding them).
+        self.pipe.vae.enable_tiling()
         self.pipe.set_progress_bar_config(disable=True)
         progress('load', 1.)
 
@@ -145,13 +156,27 @@ class KleinRunner:
             progress('denoise', (index + 1) / STEPS)
             return values
 
+        def run():
+            return self.pipe(prompt=words(prompt), image=references or None, width=width, height=height,
+                             guidance_scale=GUIDANCE, num_inference_steps=STEPS,
+                             generator=torch.Generator('cpu').manual_seed(seed % 2**63),
+                             callback_on_step_end=step_end).images[0]
+
         progress('text', 0.)
         if cancel and cancel():
             raise InterruptedError('cancelled')
-        image = self.pipe(prompt=words(prompt), image=references or None, width=width, height=height,
-                          guidance_scale=GUIDANCE, num_inference_steps=STEPS,
-                          generator=torch.Generator('cpu').manual_seed(seed % 2**63),
-                          callback_on_step_end=step_end).images[0]
+        try:
+            image = run()
+        except (torch.OutOfMemoryError, RuntimeError) as error:
+            # A card that is nearly full (the desktop and other programs use it too) can fail once with out of
+            # memory or a cuDNN execution failure; the same picture is drawn once more after the cache is emptied.
+            if not short_of_memory(error):
+                raise
+            import gc
+            gc.collect()
+            torch.cuda.empty_cache()
+            self.last_plan['retried'] = type(error).__name__
+            image = run()
         if edit_mask is not None:
             # klein edits the whole picture; only the drawn region is kept, as Qwen-Image's masked edits do.
             from . import region_edit
