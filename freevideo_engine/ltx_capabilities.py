@@ -18,6 +18,11 @@ FIXED_SECONDS = 185.0         # text encoder child (about 85 s) and loading the 
 # prompt 1.2 s and saving 2.2 s; on one card the text encoder child still runs.
 KEPT_SECONDS = 5.0
 ENCODER_SECONDS = 85.0
+# A card first frame (ltx_card_frame): klein loads (11 s), fills in the rest pose (15 s) and draws (43 to 51 s), 76 and
+# 87 s in all for two cards. It needs the card, so the kept worker gives it back and the video model loads again: the
+# video then took 237 and 286 s where a kept start makes it about 130 and 156 s.
+CARD_FRAME_SECONDS = 80.0
+RELOAD_SECONDS = 135.0
 JOIN_SECONDS = 10.0           # joining a film's shots took 4 to 6 s here (agent/productions.py, no earlier join to go by)
 PRESETS = (.5, .75, .86)
 RECOMMENDED = .5              # 960 x 544 at 16:9, 544 x 960 portrait: about 5 minutes for 5 s here
@@ -44,9 +49,11 @@ def start_seconds(cards=None):
     return FIXED_SECONDS if not cards else KEPT_SECONDS if cards > 1 else KEPT_SECONDS + ENCODER_SECONDS
 
 
-def estimate_seconds(width, height, frames, steps, cards=None):
+def estimate_seconds(width, height, frames, steps, cards=None, card_frame=False):
+    """Seconds for one generation; with `card_frame`, klein draws the first frame first and the models load again."""
     count = tokens(width, height, frames)
-    return (start_seconds(cards) + FIRST_STEP_EXTRA + steps * (STEP_SECONDS_LINEAR * count + STEP_SECONDS_SQUARE * count ** 2)
+    start = max(start_seconds(cards), RELOAD_SECONDS) + CARD_FRAME_SECONDS if card_frame else start_seconds(cards)
+    return (start + FIRST_STEP_EXTRA + steps * (STEP_SECONDS_LINEAR * count + STEP_SECONDS_SQUARE * count ** 2)
             + DECODE_SECONDS_PER_FRAME_MP * frames * width * height / 1e6)
 
 
@@ -60,6 +67,7 @@ def agent_estimate(spec, chain, cards=None):
         return None, 0
     if cards is None:
         cards = _kept_cards()
+    drawn = card_frame(spec)
     try:
         total = 0.
         for index, block in enumerate(blocks):
@@ -72,19 +80,39 @@ def agent_estimate(spec, chain, cards=None):
             # A later part starts with the models held: on the cards the worker holds now, else on one (not known
             # before it starts; with two the estimate is then the text encoder's 85 s too long).
             held = cards if index == 0 else max(1, cards)
-            total += estimate_seconds(shape['width'], shape['height'], frames, lg.DISTILLED_STEPS, cards=held)
-        return round(total), round(start_seconds(cards) - start_seconds(max(1, cards)))
+            total += estimate_seconds(shape['width'], shape['height'], frames, lg.DISTILLED_STEPS, cards=held,
+                                      card_frame=drawn and index == 0)
+        # After a card frame the models load again whatever the worker held: no wait a film could count once.
+        return round(total), 0 if drawn else round(start_seconds(cards) - start_seconds(max(1, cards)))
     except (KeyError, TypeError, ValueError, lg.LtxGeometryError):
         return None, 0
 
 
+def card_frame(spec):
+    """Whether an agent video job starts from a frame klein draws (ltx_card_frame.wanted): every reference names its
+    card, no first or last frame, not a continued part, and klein can draw."""
+    media = (spec or {}).get('media') or {}
+    references = media.get('references') or []
+    if (not references or media.get('first') or media.get('last') or (spec or {}).get('continue_from')
+            or not all(isinstance(item, dict) and item.get('cast') for item in references)):
+        return False
+    from .ltx_cast import klein_frames
+    return klein_frames()
+
+
 def build(machine=None, *, aspect='16:9', size=None, task='t2va', **_):
     # A request with cards is a reference request to the Create panel (task ref2va); LTX-2.3 makes it from the cards'
-    # words alone (ltx_cast), so its lengths are those of text to video. Other references are refused when it runs.
-    task = 't2va' if task == 'ref2va' else task
+    # words (ltx_cast), so its lengths are those of text to video. Without a first frame of its own klein draws one
+    # (ltx_card_frame), which its times include when klein can draw. Other references are refused when it runs.
+    estimate = estimate_seconds
+    if task == 'ref2va':
+        from .ltx_cast import klein_frames
+        if klein_frames():
+            estimate = lambda *args, **kw: estimate_seconds(*args, card_frame=True, **kw)
+        task = 't2va'
     return grid(machine, aspect=aspect, size=size, task=task, model='ltx23', fit=lg.fit, frames_for=lg.frames_for,
                 max_frames=lg.MAX_FRAMES, levels=lg.LEVELS, default_level=lg.DEFAULT_LEVEL, presets=PRESETS,
-                recommended=RECOMMENDED, seconds=SECONDS, estimate=estimate_seconds, basis='ltx23_rtx3060_measured')
+                recommended=RECOMMENDED, seconds=SECONDS, estimate=estimate, basis='ltx23_rtx3060_measured')
 
 
 def page_settings():

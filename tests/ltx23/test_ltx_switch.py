@@ -165,6 +165,32 @@ class LtxMode(unittest.TestCase):
         worker.key = ('GPU-a', 'home', 'model', 'alloc', 'python')
         self.assertEqual(worker.cards(), 1)
 
+    def test_estimate_counts_the_card_frame(self):
+        # Measured with two cards kept: klein's step took 76 and 87 s and the video after it 237 and 286 s.
+        from freevideo_engine import ltx_capabilities as lc
+        from freevideo_engine.agent import spec as specs
+        from freevideo_engine.chain_plan import plan as chain_plan
+        drawn = lc.estimate_seconds(960, 544, 121, 8, cards=2, card_frame=True)
+        self.assertTrue(330 <= drawn <= 400, drawn)
+        self.assertAlmostEqual(lc.estimate_seconds(960, 544, 121, 8, cards=0, card_frame=True),
+                               lc.estimate_seconds(960, 544, 121, 8, cards=0) + lc.CARD_FRAME_SECONDS)
+        cards = [{'file': 'a.png', 'cast': 'c0123456789ab'}]
+        with environment({video_model.ENV: 'ltx23'}), mock.patch('freevideo_engine.ltx_cast.klein_frames', return_value=True):
+            spec = specs.normalize({'kind': 'generate', 'prompt': 'x', 'aspect': '16:9', 'megapixels': .5, 'seconds': 5,
+                                    'quality': 'light', 'media': {'references': cards}})
+            self.assertEqual(spec['media']['references'][0]['cast'], 'c0123456789ab')
+            chain = chain_plan(5, max_frames=241, continued=False)
+            words, waited = lc.agent_estimate(dict(spec, media={}), chain, cards=2)
+            seconds, wait = lc.agent_estimate(spec, chain, cards=2)
+            self.assertEqual(wait, 0)  # the models load again after klein: nothing a film saves
+            self.assertAlmostEqual(seconds - words, lc.CARD_FRAME_SECONDS + lc.RELOAD_SECONDS - lc.KEPT_SECONDS, delta=1)
+            first = dict(spec, media=dict(spec['media'], first={'file': 'f.png'}))
+            self.assertEqual(lc.agent_estimate(first, chain, cards=2)[0], words)  # its own first frame: no klein
+            panel = lambda task: lc.build(None, size=(960, 544), task=task)['tiers']
+            self.assertNotEqual(panel('ref2va'), panel('t2va'))
+        with environment({video_model.ENV: 'ltx23'}), mock.patch('freevideo_engine.ltx_cast.klein_frames', return_value=False):
+            self.assertEqual(lc.agent_estimate(spec, chain, cards=2)[0], words)
+
     def test_agent_gets_ltx_times(self):
         # The agent API reads LTX's own table (the H3 cache is empty in this mode) and times a plan as LTX makes it:
         # FreeVideo's plan counts 124 frames for 5 s, LTX makes 121; a shot with a first frame is timed too.
@@ -353,7 +379,7 @@ class Cards(unittest.TestCase):
                                                     dict(label='face', media=dict(file=identity + '-face.png'))])
         cards = {'c1': card('c1', 'a man in a navy blazer'), 'c2': card('c2', 'a woman with red hair')}
         text = 'integrated_multimodal_description: [Shot 1] Sam waves at Mia.\n\noverall_soundscape: Waves.'
-        with environment({video_model.ENV: 'ltx23'}), mock.patch.object(ltx_cast, '_klein_frames', return_value=True):
+        with environment({video_model.ENV: 'ltx23'}), mock.patch.object(ltx_cast, 'klein_frames', return_value=True):
             resolved = ltx_cast.autopilot_cast(drama.cast_references, play, shot, cards)
             self.assertEqual({row['cast'] for row in resolved['references']}, {'c1', 'c2'})
             self.assertTrue(all(row['file'].startswith(row['cast']) for row in resolved['references']))
@@ -365,7 +391,7 @@ class Cards(unittest.TestCase):
             # Its own first frame, a continued shot, or no klein: words only, as before.
             for other, continues in ((dict(shot, first=dict(file='f.png')), False), (shot, True)):
                 self.assertEqual(ltx_cast.autopilot_cast(drama.cast_references, play, other, cards, continues=continues)['references'], [])
-        with environment({video_model.ENV: 'ltx23'}), mock.patch.object(ltx_cast, '_klein_frames', return_value=False):
+        with environment({video_model.ENV: 'ltx23'}), mock.patch.object(ltx_cast, 'klein_frames', return_value=False):
             self.assertEqual(ltx_cast.autopilot_cast(drama.cast_references, play, shot, cards)['references'], [])
         with environment({}):  # H3 mode: drama.cast_references unchanged, voices and all
             self.assertEqual(ltx_cast.autopilot_cast(drama.cast_references, play, shot, cards), drama.cast_references(play, shot, cards))

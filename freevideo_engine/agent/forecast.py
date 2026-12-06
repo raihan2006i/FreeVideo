@@ -18,7 +18,7 @@ def generation_estimate(port, spec, chain=None):
     from ..video_model import ltx_mode
     loading = 0
     if ltx_mode() and not spec['preview']:
-        # LTX-2.3 times each part at the size and length it makes; keyframes hardly change it (references are refused).
+        # LTX-2.3 times each part at the size and length it makes; keyframes hardly change it; card references add klein's first frame.
         # `loading` is the part spent loading the models, which a film's next shots skip.
         from ..ltx_capabilities import agent_estimate
         seconds, loading = agent_estimate(spec, chain)

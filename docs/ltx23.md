@@ -153,7 +153,10 @@ card's pictures behind; they still counted toward "Up to 3 characters", so a new
 hover tip to say why. Rows turned off, a card picked a moment ago, frames and uploads stay. H3 mode is unchanged.
 It runs in its own short process after the kept video model gives the card back, so the video model loads again
 afterwards. On the RTX 3060 a 5 s Light video took about 340 s, of which about 60 s is the frame (11 s loading klein,
-10-15 s filling in the form, 35-50 s drawing at 1440 × 816). The frame is `card-first-frame.png` in the run's folder and comfy-request.json's
+10-15 s filling in the form, 35-50 s drawing at 1440 × 816). The Create panel's and the Agent's times count it: 80 s
+for klein, and the video model's loading again (135 s measured, where a kept model starts in 5 s), so a 5 s Light video
+with cards is shown as about 366 s with the model kept (373 s measured with two cards). The panel counts it for any
+request with cards when klein can draw, also when a first frame of your own means klein is not used. The frame is `card-first-frame.png` in the run's folder and comfy-request.json's
 `card_frame` lists the pictures used. If klein fails the video is made from the words alone, as before, and
 `card_frame` says why. Not used for a continued part (Extend, and a long video's later parts), or with
 `FREEVIDEO_LTX_CARD_FRAME=0`.

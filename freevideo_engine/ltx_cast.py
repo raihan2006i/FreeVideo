@@ -126,7 +126,7 @@ def autopilot_cast(resolve, play, shot, cards, *, continues=False):
     out: LTX-2.3 cannot use them. In any other mode this is resolve itself."""
     from .video_model import ltx_mode
     if (not ltx_mode() or not isinstance(shot, dict) or continues or shot.get('first') is not None
-            or shot.get('references') is not None or not _klein_frames()):
+            or shot.get('references') is not None or not klein_frames()):
         return resolve(play, autopilot_shot(shot), cards, continues=continues)
     silent = {identity: dict(card, voice=None) if isinstance(card, dict) else card for identity, card in cards.items()}
     result = resolve(play, shot, silent, continues=continues)
@@ -140,7 +140,7 @@ def autopilot_cast(resolve, play, shot, cards, *, continues=False):
     return result
 
 
-def _klein_frames():
+def klein_frames():
     """Whether card first frames are switched on and klein is installed (ltx_card_frame.wanted)."""
     from .ltx_card_frame import enabled
     from .image_gen import klein
