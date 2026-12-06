@@ -105,9 +105,15 @@ close-up), place and props as klein's reference pictures (four at most), at the 
 cards the prompt names are used (a card's rows stay in the media list after its @ mention is deleted), and each card's
 pictures are read from the card, so its front view is used even when the mention brought only its sheet and face.
 klein is told anyone else in the picture is a different person: without it a "passing friend" got the card's face.
+klein gets the shot's opening moment, not the whole shot: given "sits, sips an espresso and smiles" it drew several of
+those moments at once, a hand holding the cup at the mouth and two more on the table (three hands on two of three
+seeds), and LTX-2.3 kept them. klein's own text encoder (Qwen3-4B, part of klein, so nothing more to download) first
+writes the opening still, saying where each person's two hands are (about 10 s); on the same three seeds every frame then
+had two hands, and the video too. A cup can still be drawn twice (one in the hand, one on the saucer). The words klein
+drew from are saved beside the frame (`card-first-frame.txt`).
 It runs in its own short process after the kept video model gives the card back, so the video model loads again
-afterwards. On the RTX 3060 a 5 s Light video took about 345 s, of which about 60 s is the frame (11 s loading klein,
-45 s drawing at 1440 × 816). The frame is `card-first-frame.png` in the run's folder and comfy-request.json's
+afterwards. On the RTX 3060 a 5 s Light video took about 340 s, of which about 60 s is the frame (11 s loading klein,
+8-10 s writing the still, 35 s drawing at 1440 × 816). The frame is `card-first-frame.png` in the run's folder and comfy-request.json's
 `card_frame` lists the pictures used. If klein fails the video is made from the words alone, as before, and
 `card_frame` says why. Not used for a continued part (Extend, and a long video's later parts), or with
 `FREEVIDEO_LTX_CARD_FRAME=0`.

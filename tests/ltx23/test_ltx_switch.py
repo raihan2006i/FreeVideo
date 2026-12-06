@@ -803,6 +803,17 @@ class CardFrame(unittest.TestCase):
             self.assertIn('anyone else in the picture is a different person', words)
             self.assertNotIn('gulls', words)
 
+    def test_still_moment_replaces_the_shot(self):
+        # klein drew a whole shot's moments at once (three hands); the opening still, with each hand placed, is drawn.
+        from freevideo_engine import ltx_card_frame as f
+        chosen = [dict(name='Mia', kind='character')]
+        prompt = 'subject_definitions: <Subject 1> is Mia: a woman.\n\n<Subject 1> sips tea. Sound of rain.'
+        self.assertEqual(f.picture_words(prompt), 'Mia: a woman. Mia sips tea.')
+        words = f.prompt_for('', chosen, still='Mia sits; her left hand rests on the table.')
+        self.assertIn('Mia sits; her left hand rests on the table.', words)
+        self.assertNotIn('sips', words)
+        self.assertIn('each of their two hands', f.STILL)
+
     def test_drawing_size(self):
         from freevideo_engine.ltx_card_frame import drawing_size
         self.assertEqual(drawing_size(960, 544), (1440, 816))

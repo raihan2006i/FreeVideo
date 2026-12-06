@@ -134,14 +134,47 @@ def pick(rows, output_directory, prompt=''):
     return (wholes + places[:1] + faces + props)[:MAX_IMAGES]
 
 
-def prompt_for(prompt, chosen):
-    """klein's words: the video's picture description (LTX's flattened prompt without its sound), and which
-    reference picture shows whom."""
+def picture_words(prompt):
+    """The video's picture description: LTX's flattened prompt without its sound."""
     from .ltx_prompt import flatten
     text = re.split(r'\s(?:Sound|Music):', ' ' + flatten(prompt))[0].strip()
     # Sentences about sound ("Sound of rain.") say nothing a picture can show.
-    text = ' '.join(sentence for sentence in re.split(r'(?<=[.!?])\s+', text)
+    return ' '.join(sentence for sentence in re.split(r'(?<=[.!?])\s+', text)
                     if not re.match(r'(?:sounds?|music|audio)\b', sentence, re.I))
+
+
+# klein given a whole shot ("sits, sips an espresso and smiles") drew several of its moments at once: a hand holding the
+# cup at the mouth and two more resting on the table. klein's text encoder (Qwen3-4B, Apache-2.0 with klein) first writes
+# the shot's opening moment as one still, naming where each person's two hands are.
+STILL = ('Here is a shot for a video:\n\n{shot}\n\nDescribe the first frame of this shot as one still photograph, the '
+         'moment before the action starts. In two or three sentences say where each named person is, their posture and '
+         'expression, and where each of their two hands is (for example: his left hand rests on the table, his right '
+         'hand holds the cup on its saucer). Call each person by their name exactly as written, and keep their clothes '
+         'as written. Only what is visible in that single moment: no motion, no later events, no sound, no camera '
+         'words. Reply with the description only.')
+# Telling it the actions "have not begun" and "each held object in one place" was worse on the same three seeds: an arm
+# from outside the picture, cups in the air.
+STILL_TOKENS = 220
+
+
+def still_words(pipe, shot, device='cuda'):
+    """The shot's opening moment in words, written by klein's text encoder; '' when it gives nothing usable."""
+    import torch
+    tokenizer, model = pipe.tokenizer, pipe.text_encoder
+    text = tokenizer.apply_chat_template([dict(role='user', content=STILL.format(shot=shot))], tokenize=False,
+                                         add_generation_prompt=True, enable_thinking=False)
+    ids = tokenizer(text, return_tensors='pt').to(device)
+    with torch.no_grad():
+        out = model.generate(**ids, max_new_tokens=STILL_TOKENS, do_sample=False)
+    words = tokenizer.decode(out[0, ids['input_ids'].shape[1]:], skip_special_tokens=True)
+    words = re.sub(r'<think>.*?</think>', '', words, flags=re.S)
+    words = ' '.join(words.split())
+    return words[:1500] if len(words) > 20 else ''
+
+
+def prompt_for(prompt, chosen, still=None):
+    """klein's words: the shot (or its opening moment, `still`), and which reference picture shows whom."""
+    text = still or picture_words(prompt)
     numbers = {}
     for index, entry in enumerate(chosen, 1):
         numbers.setdefault((entry['name'], entry['kind']), []).append(index)
@@ -164,6 +197,11 @@ def prompt_for(prompt, chosen):
             % (text, ' '.join(lines), acting)).strip()
 
 
+def chosen_rows(chosen):
+    """What the klein process needs of the chosen pictures to write its words again."""
+    return [dict(name=entry['name'], kind=entry['kind']) for entry in chosen]
+
+
 def draw(prompt, rows, shape, seed, run, *, output_directory, python, source, environment, interrupted=None):
     """Draw the first frame into run/card-first-frame.png. Returns (path, info); raises RuntimeError if klein fails."""
     chosen = pick(rows, output_directory, prompt)
@@ -171,7 +209,8 @@ def draw(prompt, rows, shape, seed, run, *, output_directory, python, source, en
         raise RuntimeError('no card pictures')
     width, height = drawing_size(shape['width'], shape['height'])
     out = Path(run) / 'card-first-frame.png'
-    request = dict(prompt=prompt_for(prompt, chosen), images=[entry['path'] for entry in chosen], width=width,
+    request = dict(prompt=prompt_for(prompt, chosen), shot=picture_words(prompt), chosen=chosen_rows(chosen),
+                   images=[entry['path'] for entry in chosen], width=width,
                    height=height, video_width=shape['width'], video_height=shape['height'], seed=int(seed) % 2 ** 32,
                    output=str(out))
     request_path = Path(run) / 'card-frame.request.json'
@@ -240,12 +279,23 @@ def main(argv):
             picture = picture.resize((max(64, int(picture.width * scale)), max(64, int(picture.height * scale))),
                                      Image.LANCZOS)
         pictures.append(picture)
-    image = runner.generate(request['prompt'], width=request['width'], height=request['height'], seed=request['seed'],
+    prompt, still = request['prompt'], ''
+    if request.get('shot'):
+        try:
+            still = still_words(runner.pipe, request['shot'])
+        except Exception as error:  # noqa: BLE001 - the shot's own words are used instead
+            print(json.dumps(dict(event='card_frame_still_failed', error=repr(error)[:300])), flush=True)
+        if still:
+            prompt = prompt_for('', request.get('chosen') or [], still=still)
+    written = time.monotonic()
+    image = runner.generate(prompt, width=request['width'], height=request['height'], seed=request['seed'],
                             reference_images=pictures)
     image = image.resize((request['video_width'], request['video_height']), Image.LANCZOS)
     image.save(request['output'])
+    Path(request['output']).with_suffix('.txt').write_text(prompt, encoding='utf-8')
     print(json.dumps(dict(event='card_frame', load_seconds=round(loaded - started, 1),
-                          draw_seconds=round(time.monotonic() - loaded, 1), plan=runner.stats().get('plan'))), flush=True)
+                          still_seconds=round(written - loaded, 1), still=bool(still),
+                          draw_seconds=round(time.monotonic() - written, 1), plan=runner.stats().get('plan'))), flush=True)
     runner.close()
 
 
