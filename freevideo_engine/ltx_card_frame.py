@@ -172,14 +172,16 @@ STILL = ('Here is a shot for a video:\n\n{shot}\n\nThe video starts from a still
          '"things": the objects the actions will use and where each one is at that moment, for example "an espresso '
          'cup on a saucer on the table". Only objects named in the shot; nothing new.\n'
          '"people": one entry per named person: {{"name": exactly as written, "pose": where they are and their '
-         'posture, "expression": a short phrase, "hands": where both hands are, "holds": the one object in their hands, '
-         'or "nothing"}}.\n'
+         'posture, "expression": a short phrase, "hands": where each hand rests (a place such as "on the table" or "in the lap", naming no '
+         'object), the two hands apart and not touching, '
+         '"holds": the one object in their hands, or "nothing"}}.\n'
          '"others": the people the shot mentions without a name (for example "a passing friend") and where they are, '
          'or "nobody".\n'
          'Before the actions, nobody is drinking, eating, opening or handing over yet: a cup to be drunk from is on the '
          'table and not held; something to be handed over is held by the giver only. Reply with the JSON only.')
 STILL_TOKENS = 400
 NOTHING = ('', 'nothing', 'none', 'no', 'empty', 'null')
+CLASPED = re.compile(r'\b(?:clasped|folded|crossed|interlaced|intertwined|together|touching)\b', re.I)
 
 
 def _phrase(value, limit=160):
@@ -207,6 +209,12 @@ def still_sentence(form, described=None):
         details = [_phrase(person.get(key)) for key in ('pose', 'expression', 'hands')]
         if details[2] and not re.search(r'\bhands?\b', details[2], re.I):
             details[2] = 'hands ' + details[2]  # "on the table" alone reads as the person on the table
+        if details[2]:
+            # "both hands on the table" was drawn clasped, one across the other, and the video smeared the fingers
+            # together as it pulled them apart: the hands are kept apart.
+            details[2] = ' '.join(CLASPED.sub('', details[2]).split()).strip(' ,')
+            if not re.search(r'\bapart\b', details[2], re.I):
+                details[2] += ', the two hands apart'
         holds = _phrase(person.get('holds'))
         if holds.lower() not in NOTHING:
             details.append('holding ' + holds)

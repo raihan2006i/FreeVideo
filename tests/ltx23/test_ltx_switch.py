@@ -817,7 +817,7 @@ class CardFrame(unittest.TestCase):
                                  holds='nothing')])
         still = f.still_sentence(form, f.descriptions(prompt))
         self.assertEqual(still, 'The place: a kitchen. In the scene: a cup of tea on the table. Mia (a woman in a green '
-                                'coat): sitting at the table, calm, hands on the table. Mia is alone in the foreground.')
+                                'coat): sitting at the table, calm, hands on the table, the two hands apart. Mia is alone in the foreground.')
         self.assertEqual(still.count('Mia ('), 1)
         words = f.prompt_for('', chosen, still=still)
         self.assertNotIn('sips', words)

@@ -115,7 +115,10 @@ actions will use and where they are, and for each named person their pose, expre
 one thing they hold; nobody is drinking or handing over yet. klein's sentence is made from the form, without action
 verbs, each person named once beside their card's description (named twice, klein drew two of them), and the shot's
 unnamed people are kept ("a passing friend, who looks nothing like ..."). On the same three seeds every frame then had
-one cup on its saucer and two hands on the table, and in the video the person picked the cup up and drank. Telling klein
+one cup on its saucer and two hands on the table, and in the video the person picked the cup up and drank. "Both hands
+on the table" was then drawn clasped, one across the other, and the video smeared the fingers together as it parted
+them; and "one hand near the espresso cup", the cup named a second time, gave a second cup. So the hands are placed
+without naming any object ("on the table", "in the lap") and always kept apart. Telling klein
 which reference is the whole figure and which the face made it draw a split picture, so it is not done. A person can
 still get a look-alike beside them on some seeds. The words klein drew from are saved beside the frame
 (`card-first-frame.txt`).
