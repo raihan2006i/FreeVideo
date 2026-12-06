@@ -155,11 +155,18 @@ It runs in its own short process after the kept video model gives the card back,
 afterwards. On the RTX 3060 a 5 s Light video took about 340 s, of which about 60 s is the frame (11 s loading klein,
 10-15 s filling in the form, 35-50 s drawing at 1440 × 816). The Create panel's and the Agent's times count it: 80 s
 for klein, and the video model's loading again (135 s measured, where a kept model starts in 5 s), so a 5 s Light video
-with cards is shown as about 366 s with the model kept (373 s measured with two cards). The panel counts it for any
-request with cards when klein can draw, also when a first frame of your own means klein is not used. The frame is `card-first-frame.png` in the run's folder and comfy-request.json's
+with cards is shown as about 366 s with the model kept (373 s measured with two cards). The panel counts it only when
+klein will draw: not with a first or last frame of your own, or with the switch below off. The frame is `card-first-frame.png` in the run's folder and comfy-request.json's
 `card_frame` lists the pictures used. If klein fails the video is made from the words alone, as before, and
 `card_frame` says why. Not used for a continued part (Extend, and a long video's later parts), or with
 `FREEVIDEO_LTX_CARD_FRAME=0`.
+
+The Create panel's **Advanced** section has a switch, **Draw first frame from cards (FLUX.2 [klein])**, shown when klein
+is installed and the variable is not 0. It is on by default; turned off, the panel's videos use the cards' names and
+descriptions only (about 3 to 4 minutes quicker, and LTX-2.3 frames the shot freely), and comfy-request.json's
+`card_frame` says it was off. The choice is kept with the generate node (`freevideo_ltx_card_frame` in its properties)
+and saved with the project. Autopilot and Agent jobs do not read it; `FREEVIDEO_LTX_CARD_FRAME=0` turns klein's frame
+off for them too.
 
 Cards work the same way in a long video (each part's prompt opens with the cards' descriptions; the prompt model that
 writes the part prompts gets the story with the names in it), in **Extend**, and in **Autopilot**, where every shot
@@ -337,6 +344,7 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/comfy_media.py` | in LTX mode a reference keeps its card mark, so card pictures are known |
 | `freevideo_engine/chain_runner.py` | a long video's part prompts are written without the card definitions, which then head every part (`ltx_cast.without_cards`) |
 | `freevideo_engine/agent/productions.py` | Autopilot carries a shot's cards in words, and a fresh shot's card pictures for klein (`ltx_cast.autopilot_cast`); a film counts the models' loading once, and a new film's join as 10 s |
+| `freevideo_engine/comfy_nodes.py`, `comfy_bridge.py` | the Create panel's card-frame switch reaches the LTX bridge (`card_frame=False`), only when it is off and only in LTX mode |
 | `freevideo_engine/agent/schema.py`, `agent/jobs.py` | a video job's reference may name its card (`cast`); in LTX mode the job passes it on, as the media list does for an @ mention, for klein's first frame |
 | `freevideo_engine/agent/comfy.py`, `agent/forecast.py` | the agent API reads LTX's own capability table (the H3 cache is empty in this mode) and times a generation with `ltx_capabilities.agent_estimate` |
 | `freevideo_engine/agent/routes.py` | the status names the open model (`video_model`, absent in H3 mode); the guide's caption tip in LTX mode (`open_words.guide`) |
@@ -349,6 +357,7 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/image_gen/image_model.py`, `worker.py` | `known()` accepts klein in LTX mode only and the default choice is klein there; klein's sizes (MOSS-Image's); the worker's runner for it |
 | `web/image_view_models.js`, `image_view_size.js`, `image_view.js` | the Images tab lists only the models the engine lists (klein in LTX mode; H3 Image left out), says a licence-off model is off for its licence, and gives klein MOSS's sizes and 4 references |
 | `web/library.js`, `studio.js` | a work's title (Creations, and the bar under the Create panel's player) is the scene's words with card names, not the raw `subject_definitions:` prompt (`ltx_cards.readablePrompt`) |
+| `web/studio.js`, `capability_view.js` | the card-frame switch in Advanced; a card request is timed with klein's frame only when it draws (`ltx_cards.ltxTask`); a card no longer @ mentioned leaves the media list |
 | `web/lora_check.js` | the words for a LoRA outside the `ltx23` folder |
 
 After a rebase, also check whether upstream added a new feature to the Create panel or the agent API that LTX cannot

@@ -58,8 +58,8 @@ import { requestText, shownRewrite } from './prompt_sections.js';
 import { createRequestAssets, enabledLoras, referenceFiles } from './request_assets.js';
 import { promptDraftTrouble, rememberPromptDraft, restorePromptDraft, savePromptDraft, trackPromptDraft, watchPromptDraftTrouble } from './prompt_draft.js';
 import { canvasDimensions, imageSizeSelection } from './studio_size.js';
-import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE, LORAS, ltxLora, CARDS, LTX } from './video_engine.js';
-import { readablePrompt, withoutUnmentioned } from './ltx_cards.js';
+import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE, LORAS, ltxLora, CARDS, CARD_FRAME, LTX } from './video_engine.js';
+import { readablePrompt, withoutUnmentioned, ltxTask, cardFrameSwitch } from './ltx_cards.js';
 import { createCapabilityView, capabilityContext, setupNote } from './capability_view.js';
 import { createOtherUsageNotice } from './other_usage.js';
 import { openEditorView } from './editor_loader.js';
@@ -1782,6 +1782,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
                 const first = media.some(r => r.role === 'first'), last = media.some(r => r.role === 'last');
                 task = audio ? visual ? 'ref2va_av' : 'ref2va_audio' : visual ? 'ref2va'
                     : first && last ? 'fl2va' : first ? 'i2va' : last ? 'l2va' : 't2va';
+                if (CARDS) task = ltxTask(task, node, keyframes);  // LTX-2.3: timed with klein's frame only when it draws
             }
         } catch {} // Unknown connected inputs must not reuse text-only timings.
         let adapters = false;
@@ -1828,6 +1829,7 @@ export function openStudio(node, {extendFrom = null} = {}) {
     mode.value = value(node, 'control_after_generate') || 'fixed'; mode.onchange = () => set(node, 'control_after_generate', mode.value);
     mode.dataset.fvTipName = t('After generation', '生成后'); mode.dataset.fvTipUse = t('How the seed changes after each video', '每次生成后种子怎么变');
     seedFields.append(field(t('Seed', '种子'), seed), field(t('After generation', '生成后'), skinSelect(mode))); advanced.append(seedFields);
+    if (CARD_FRAME) advanced.append(cardFrameSwitch(node, {text: t, changed: () => refreshEffortEstimate(true)}));  // LTX-2.3: klein's card frame on or off
     const previewHead = el('div', null, 'fv-preview-head'); previewHead.append(el('strong', t('Preview', '预览')));
     const previewTools = el('div', null, 'fv-preview-tools');
     // Creations opened from a notification, the palette or search finish a first-pass preview through this node too.

@@ -52,6 +52,40 @@ export function firstFrameButton({row, rows, update, library, text, message}) {
     return use;
 }
 
+// Whether klein draws the first frame of this panel's videos with cards (ltx_card_frame): on unless the switch below was
+// turned off. The node passes it on from its properties (freevideo_engine/comfy_nodes.py).
+export const CARD_FRAME_KEY = 'freevideo_ltx_card_frame';
+export const cardFrameOn = node => node?.properties?.[CARD_FRAME_KEY] !== false;
+
+// The capability task to time a request by. A request with cards (ref2va) is timed with klein's frame and the video
+// model's loading again (ltx_capabilities.build); with the switch off, or a first or last frame of its own, klein does
+// not draw, and it is timed as text to video, which LTX-2.3 makes it from.
+export function ltxTask(task, node, keyframes) {
+    return task === 'ref2va' && (keyframes || !cardFrameOn(node)) ? 't2va' : task;
+}
+
+// The switch in the Advanced section (shown when klein can draw). `changed` runs after a change (the time estimate).
+export function cardFrameSwitch(node, {text, changed}) {
+    const input = document.createElement('input'); input.type = 'checkbox'; input.setAttribute('role', 'switch');
+    input.checked = cardFrameOn(node);
+    const words = document.createElement('span');
+    words.textContent = text('Draw first frame from cards (FLUX.2 [klein])', '用卡片画首帧（FLUX.2 [klein]）');
+    const label = document.createElement('label'); label.className = 'fv-batch-lines fv-ltx-card-frame';
+    const tip = text('On: with @ mentioned cards and no first frame of your own, FLUX.2 [klein] draws one with the cards\' people in it, and LTX-2.3 starts from it (about 3 to 4 minutes more). Off: the video uses the cards\' names and descriptions only. A first frame you choose is always used as it is.',
+        '开：提到了卡片、又没有自选首帧时，FLUX.2 [klein] 会画一张有卡片人物的首帧，LTX-2.3 从它开始（多约 3 到 4 分钟）。关：视频只用卡片的名字和描述。自选的首帧总是直接使用。');
+    label.title = tip; label.dataset.fvTipName = words.textContent; label.dataset.fvTipUse = tip;
+    input.setAttribute('aria-label', words.textContent);
+    input.onchange = () => {
+        node.properties ||= {};
+        if (input.checked) delete node.properties[CARD_FRAME_KEY];
+        else node.properties[CARD_FRAME_KEY] = false;
+        node.graph?.change?.();
+        changed?.();
+    };
+    label.append(words, input);
+    return label;
+}
+
 // A saved prompt as the title of a work in LTX-2.3 mode (library.js viewerName). A prompt with cards opens with
 // "subject_definitions: <Subject 1> is Sam: ...", which made the title start with that label; the title is the scene's
 // own words instead, with each <Subject N> as the card's name. A prompt without definitions is returned as it is.

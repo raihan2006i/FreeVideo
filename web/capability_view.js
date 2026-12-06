@@ -2,7 +2,8 @@ import { referenceItems } from './prompt_references.js';
 import { effortFor, effortsFrom, stepCacheOf, upscaleOf } from './sampling_effort.js';
 import { holdPhrase } from './i18n.js';
 
-import { RECOMMENDED_PIXELS, SIZE_PRESETS } from './video_engine.js';
+import { RECOMMENDED_PIXELS, SIZE_PRESETS, CARDS } from './video_engine.js';
+import { ltxTask } from './ltx_cards.js';
 
 const PRESETS = SIZE_PRESETS;
 const COLUMN_SPACING = 'equal'; // 'equal' or 'width'
@@ -74,8 +75,9 @@ export function capabilityContext(node, state) {
         // The engine counts a still guide as a picture: a sound reference with keyframes is an audio-video request.
         visual ||= rows.some(r => r.guide);
     }
-    const task = audio ? visual ? 'ref2va_av' : 'ref2va_audio' : visual ? 'ref2va'
+    let task = audio ? visual ? 'ref2va_av' : 'ref2va_audio' : visual ? 'ref2va'
         : first && last ? 'fl2va' : first ? 'i2va' : last ? 'l2va' : 't2va';
+    if (CARDS) task = ltxTask(task, node, rows.some(r => r.guide));  // LTX-2.3: timed with klein's frame only when it draws
     const lora = upstream(node, 'loras');
     let adapters = false;
     try {

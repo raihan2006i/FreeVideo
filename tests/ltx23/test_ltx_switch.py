@@ -165,6 +165,43 @@ class LtxMode(unittest.TestCase):
         worker.key = ('GPU-a', 'home', 'model', 'alloc', 'python')
         self.assertEqual(worker.cards(), 1)
 
+    def test_card_frame_switch(self):
+        # The Create panel's switch: the node passes it on only when off and only in LTX-2.3 mode, comfy_bridge passes
+        # it to the open model's bridge only when off, and the page times a card request without klein when it is off.
+        import json
+        import shutil
+        import subprocess
+        from freevideo_engine import comfy_bridge, ltx_capabilities
+        # comfy_nodes imports ComfyUI itself: its one function is read from the source.
+        source = (PACKAGE / 'comfy_nodes.py').read_text(encoding='utf-8')
+        found = next(node for node in ast.parse(source).body if getattr(node, 'name', '') == 'card_frame_option')
+        space = {}
+        exec(ast.get_source_segment(source, found).replace('from .video_model import', 'from freevideo_engine.video_model import'), space)
+        option, off = space['card_frame_option'], {'freevideo_ltx_card_frame': False}
+        with environment({video_model.ENV: 'ltx23'}):
+            self.assertEqual(option(off), {'card_frame': False})
+            self.assertEqual(option({}), {})
+            with mock.patch('freevideo_engine.ltx_cast.klein_frames', return_value=True):
+                self.assertIs(ltx_capabilities.page_settings()['card_frame'], True)
+        with environment({}):
+            self.assertEqual(option(off), {})
+        seen = []
+        engine = mock.Mock(generate=lambda **kw: seen.append(kw))
+        with mock.patch('freevideo_engine.video_model.engine', return_value=engine):
+            comfy_bridge.generate('x', 960, 544, 5, 1, '.')
+            comfy_bridge.generate('x', 960, 544, 5, 1, '.', card_frame=False)
+        self.assertNotIn('card_frame', seen[0])  # Wan 2.2's bridge has no such keyword
+        self.assertIs(seen[1]['card_frame'], False)
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        script = (PACKAGE.parent / 'web' / 'ltx_cards.js').read_text(encoding='utf-8')
+        code = '\n'.join(line for line in script.splitlines() if not line.startswith('import ')).replace('export ', '') + (
+            '\nconsole.log(JSON.stringify([ltxTask("ref2va", {properties: {}}, false), ltxTask("ref2va", {}, true),'
+            ' ltxTask("ref2va", {properties: {freevideo_ltx_card_frame: false}}, false), ltxTask("i2va", {}, false)]));')
+        self.assertEqual(json.loads(subprocess.run([node, '-e', code], capture_output=True, text=True, check=True).stdout),
+                         ['ref2va', 't2va', 't2va', 'i2va'])
+
     def test_estimate_counts_the_card_frame(self):
         # Measured with two cards kept: klein's step took 76 and 87 s and the video after it 237 and 286 s.
         from freevideo_engine import ltx_capabilities as lc

@@ -1501,10 +1501,12 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
              prompt_rewrite_report=None, preview=False, refine_from=None, report_extra=None,
              continue_from=None, frames=None, first_frame_reference=False, voice_reference=False, hide_tail=False,
              step_cache=None, upscale_factor=2, allow_empty_prompt=False, upscale_from=None, upscale_to=None,
-             fast_mode=None, shown_estimate=None):
+             fast_mode=None, shown_estimate=None, card_frame=True):
     from .video_model import engine as video_engine
     if video_engine(environ=environ) is not None:
-        return video_engine(environ=environ).generate(**{k: v for k, v in locals().items() if k != 'video_engine'})
+        # card_frame (LTX-2.3 mode's switch) goes on only when off, so the other open model's call is unchanged.
+        return video_engine(environ=environ).generate(**{k: v for k, v in locals().items()
+                                                         if k != 'video_engine' and not (k == 'card_frame' and v)})
     from .comfy_environment import NOT_DISPATCHED, control_process
     # Not only under the first `continue_from` check: the second pass of a preview takes continue_from from the
     # preview's saved command further down, and the checks after that use this name too.

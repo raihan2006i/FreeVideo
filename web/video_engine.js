@@ -31,6 +31,8 @@ export const LORAS = LTX && VIDEO_ENGINE.loras === true;
 // LTX-2.3 mode takes character, scene and prop cards: their words go into the prompt (freevideo_engine/ltx_cast.py), their
 // pictures only as a first frame the user chooses; Wan 2.2 none.
 export const CARDS = LTX && VIDEO_ENGINE.cards === true;
+// Cards can start from a frame FLUX.2 [klein] draws (installed, and FREEVIDEO_LTX_CARD_FRAME not 0): the Advanced switch.
+export const CARD_FRAME = CARDS && VIDEO_ENGINE.card_frame === true;
 export const ltxLora = name => /^ltx23[\\/]/i.test(String(name));
 // What the model's licence asks of the person who publishes its videos (LTX-2.3 mode), shown with the quality level.
 export const ENGINE_NOTICE = WAN && typeof VIDEO_ENGINE.notice === 'string' ? VIDEO_ENGINE.notice : '';

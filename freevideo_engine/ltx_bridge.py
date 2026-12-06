@@ -288,7 +288,7 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
              prompt_rewrite_report=None, preview=False, refine_from=None, report_extra=None,
              continue_from=None, frames=None, first_frame_reference=False, voice_reference=False, hide_tail=False,
              step_cache=None, upscale_factor=2, allow_empty_prompt=False, upscale_from=None, upscale_to=None,
-             fast_mode=None, shown_estimate=None):
+             fast_mode=None, shown_estimate=None, card_frame=True):
     from .comfy_bridge import (EventTail, _SafeProgress, _PlainProgress, _device_generation_lease, engine_environment,
                                installation, progress_message, source_root, upscale_frames)
     from .comfy_environment import NOT_DISPATCHED, control_process
@@ -386,7 +386,7 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
                 from .private_refs import hold
                 hold('video:' + run.name, extra['media'])
             from . import ltx_card_frame
-            if ltx_card_frame.wanted(keys, continue_from, environment):
+            if card_frame and ltx_card_frame.wanted(keys, continue_from, environment):
                 # Cards and no first frame: klein draws one with the cards' people in it (ltx_card_frame).
                 send_progress({'label': 'Drawing the first frame from the cards (FLUX.2 [klein])',
                                'timing_phase': 'encoding'})
@@ -399,6 +399,8 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
                     logging.warning("[FreeVideo] LTX-2.3: %s; the video uses the cards' words only.", error)
                     send_progress({'label': "Could not draw the first frame; using the cards' words only"})
                 save(run / 'comfy-request.json', state)
+            elif not card_frame and (keys.get('cards') or {}).get('pictures'):
+                state['card_frame'] = dict(off='Turned off in the Create panel; the video uses the cards\' words only.')
         request = worker_request(prompt, shape, steps, seed, output, run / 'video.engine.json', model,
                                  image=keys.get('first'), last=keys.get('last'), middle=keys.get('middle'),
                                  second_gpu=second.name if second else None, loras=keys.get('loras'))

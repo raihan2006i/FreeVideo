@@ -115,6 +115,14 @@ def build(machine=None, *, aspect='16:9', size=None, task='t2va', **_):
                 recommended=RECOMMENDED, seconds=SECONDS, estimate=estimate, basis='ltx23_rtx3060_measured')
 
 
+def _card_frame_ready():
+    try:
+        from .ltx_cast import klein_frames
+        return bool(klein_frames())
+    except Exception:  # noqa: BLE001 -- the page then shows no switch, as without klein
+        return False
+
+
 def page_settings():
     """What the Create panel needs to know before it is built (route /freevideo/video-model, web/video_engine.js)."""
     from .video_model import ltx_mode
@@ -123,5 +131,6 @@ def page_settings():
     return dict(model='ltx23', label='LTX-2.3', presets=list(PRESETS), recommended=RECOMMENDED,
                 max_pixels=lg.MAX_PIXELS / 1024 ** 2, min_seconds=SECONDS[0], max_seconds=SECONDS[-1],
                 default_seconds=5, levels=dict(lg.LEVELS), audio=True, keyframes=True, loras=True, cards=True,
+                card_frame=_card_frame_ready(),
                 notice='LTX-2.3 videos are under the LTX-2 Community License: free under USD 10 million annual '
                        'revenue, and say they are AI-generated wherever you publish them.')

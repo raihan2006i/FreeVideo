@@ -105,6 +105,13 @@ def without_shown_estimate(prompt, node_id):
     return dict(prompt, **{str(node_id): dict(node, inputs=inputs)})
 
 
+def card_frame_option(properties):
+    """LTX-2.3 mode: {'card_frame': False} when the Create panel's switch turned klein's card first frame off
+    (web/ltx_cards.js cardFrameSwitch); otherwise nothing, and the bridge call is unchanged."""
+    from .video_model import ltx_mode
+    return {'card_frame': False} if (properties or {}).get('freevideo_ltx_card_frame') is False and ltx_mode() else {}
+
+
 FAST_MODE_OPTIONS = ('none', 'fast2')
 def fast_mode_option(value):
     """Bridge keyword for the Fastest mode widget; a workflow without it or with 'none' adds nothing."""
@@ -515,6 +522,7 @@ class FreeVideoGenerate(io.ComfyNode):
                 **upscale_option(upscale_factor),
                 **fast_mode_option(fast_mode),
                 **({'shown_estimate': shown} if shown else {}),
+                **card_frame_option(properties),
                 **({'report_extra': {'chain': report_fields(chain)}} if chain is not None else {}))
             relative = output.relative_to(output_root)
             report = output.with_suffix('.request.json').read_text(encoding='utf-8')
