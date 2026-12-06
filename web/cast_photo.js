@@ -13,7 +13,8 @@
 // Every view made here is a work of the picture library from the moment it is made (source: character), whether or not
 // the card is saved; deleting it there is the only way it goes. The pictures uploaded for the views go when the dialog is left.
 import {createImageGenClient, imagePackUnavailableMessage, renderImageFailure, IMAGE_GEN_INFO_POLL_MS} from './image_generation.js';
-import {createCastGenerator} from './cast_generate.js';
+import {createCastGenerator, kleinReady} from './cast_generate.js';
+import { CARDS } from './video_engine.js';
 import {faceCloseUp, dressMaskFile, facesCamera, repaintTook, closeUpShare, neutralCloseUp, CLOSEUP_FRAME} from './cast_face_crop.js';
 import {createOtherUsageNotice} from './other_usage.js';
 import { holdShortWordsIn } from './i18n.js';
@@ -231,7 +232,8 @@ export function mountCastPhoto({container, api, text, viewURL, onState = () => {
         // The clothes choice and the LoRA picker share one row as wide as the description.
         const row = el('div', 'fv-cg-row fv-cp-ai-row'); row.append(wear);
         side.append(describe, row, outfitSlot.element, foot);
-        import('./image_lora.js').then(({createImageLoras}) => {
+        // LTX-2.3 mode's FLUX.2 [klein] takes no picture LoRAs (they are Qwen-Image's): no picker there.
+        if (!CARDS) import('./image_lora.js').then(({createImageLoras}) => {
             if (disposed) return;
             picker = createImageLoras({t: tr, fetchApi: fetcher, getPrompt: () => describe.value, setPrompt: words => { describe.value = words; }, onChange: () => render()});
             row.append(picker.element); render();
@@ -374,7 +376,7 @@ export function mountCastPhoto({container, api, text, viewURL, onState = () => {
         }});
 
     function setWear(value) { mode = value; render(); if (value === 'text' && field) field.focus(); }
-    function missing() { return info && !info.installed && !info.ready; }
+    function missing() { return info && !info.installed && !info.ready && !kleinReady(info); }
     const pictureOf = view => generator.state().pictures[make.indexOf(view)];
     function render(state = generator.state()) {
         const running = state.running, isMissing = missing(), finished = generator.done() && !running;

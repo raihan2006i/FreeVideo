@@ -14,6 +14,16 @@ QWEN = 'qwen-image-2.1-turbo'
 H3 = 'minimax-h3-image'
 MOSS = 'moss-image-sft'
 MODELS = (H3, QWEN, MOSS)
+# LTX-2.3 mode's card picture model (image_gen/klein.py); not in MODELS, which also lists what Settings installs and removes.
+KLEIN = 'flux2-klein-4b'
+
+
+def known(model):
+    """A picture model a request may name: MODELS, and FLUX.2 [klein] in LTX-2.3 mode."""
+    if model == KLEIN:
+        from ..video_model import ltx_mode
+        return ltx_mode()
+    return model in MODELS
 FILE = 'image-model.json'
 
 # Side of the square whose area each size tier asks for. H3 Image starts at 4 MP (2048 x 2048) and goes to 16 MP;
@@ -29,12 +39,12 @@ def remembered(root):
         value = json.loads((Path(root) / FILE).read_text(encoding='utf-8')).get('model')
     except (OSError, ValueError, AttributeError):
         return None
-    return value if value in MODELS else None
+    return value if known(value) else None
 
 
 def remember(root, model):
     """Keep the model the page last generated with; a missing or unknown id changes nothing."""
-    if model in MODELS and model != remembered(root):
+    if known(model) and model != remembered(root):
         try:
             save(Path(root) / FILE, dict(model=model))
         except OSError:
@@ -46,8 +56,10 @@ def choose(info, remembered_model=None):
     from ..video_model import open_mode
     wan = open_mode()
     # Open-model modes leave out the models their licence rules turn off (service.wan_license_rows).
-    ready = [row['id'] for row in (info or {}).get('models') or () if row.get('ready') and row.get('id') in MODELS
+    ready = [row['id'] for row in (info or {}).get('models') or () if row.get('ready') and known(row.get('id'))
              and not (wan and row.get('available', True) is False)]
+    if KLEIN in ready:
+        return KLEIN    # LTX-2.3 mode: the one model there that draws from reference pictures
     if not ready:
         return MOSS if wan else QWEN
     if len(ready) == 1:

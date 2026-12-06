@@ -297,6 +297,11 @@ def load_moss_runner(pack_dir, device, *, progress=None):
     return MossRunner(pack_dir, device=device, progress=progress)
 
 
+def load_klein_runner(pack_dir, device, *, progress=None):
+    from .klein import KleinRunner
+    return KleinRunner(pack_dir, device=device, progress=progress)
+
+
 def serve(pack_dir, *, device='cuda', idle_seconds=45., stream=None, output=None, factory=None, h3_factory=None,
           moss_factory=None, server_root=None, lock_path=None):
     global SERVER_ROOT, LOCK_PATH
@@ -308,7 +313,7 @@ def serve(pack_dir, *, device='cuda', idle_seconds=45., stream=None, output=None
     h3_factory = h3_factory or load_h3_runner
     moss_factory = moss_factory or load_moss_runner
     runner_model = None
-    factories = {'minimax-h3-image': h3_factory, 'moss-image-sft': moss_factory}
+    factories = {'minimax-h3-image': h3_factory, 'moss-image-sft': moss_factory, 'flux2-klein-4b': load_klein_runner}
     output_mutex = threading.Lock()
 
     def send(**row):

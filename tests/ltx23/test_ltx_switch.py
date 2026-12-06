@@ -595,6 +595,97 @@ class NoH3Weights(unittest.TestCase):
                                       'LTX2VideoTransformer3DModel'})
 
 
+class Klein(unittest.TestCase):
+    """FLUX.2 [klein] 4B (Apache-2.0) makes card pictures in LTX-2.3 mode only; H3 and Wan modes never list or run it."""
+    KLEIN = 'flux2-klein-4b'
+
+    def test_listed_only_in_ltx_mode(self):
+        from freevideo_engine.image_gen import service
+        rows = [dict(id='minimax-h3-image', ready=True), dict(id='moss-image-sft', ready=True)]
+        with environment(LTX):
+            listed = service.wan_license_rows(list(rows), '/nowhere')
+            self.assertEqual([row['id'] for row in listed], ['moss-image-sft', self.KLEIN])
+            self.assertEqual(listed[-1]['license'], 'Apache-2.0')
+            self.assertFalse(listed[-1]['ready'])
+            self.assertEqual(listed[-1]['unavailable_reason'], 'not_installed')
+        with environment({video_model.ENV: 'wan22'}):
+            self.assertNotIn(self.KLEIN, [row['id'] for row in service.wan_license_rows(list(rows), '/nowhere')])
+        with environment({}):
+            self.assertEqual(service.wan_license_rows(list(rows), '/nowhere'), rows)
+
+    def test_refused_outside_ltx_mode(self):
+        from freevideo_engine.image_gen import image_model, service
+        with environment(LTX):
+            self.assertIsNone(service.wan_license_refusal(self.KLEIN))
+            self.assertTrue(image_model.known(self.KLEIN))
+        for values in ({}, {video_model.ENV: 'wan22'}):
+            with environment(values):
+                self.assertEqual(service.wan_license_refusal(self.KLEIN), 'model_unavailable')
+                self.assertFalse(image_model.known(self.KLEIN))
+
+    def test_chosen_when_ready_in_ltx_mode(self):
+        from freevideo_engine.image_gen import image_model
+        info = dict(models=[dict(id='moss-image-sft', ready=True), dict(id=self.KLEIN, ready=True)])
+        with environment(LTX):
+            self.assertEqual(image_model.choose(info, 'moss-image-sft'), self.KLEIN)
+            self.assertEqual(image_model.choose(dict(models=[dict(id='moss-image-sft', ready=True),
+                                                             dict(id=self.KLEIN, ready=False)])), 'moss-image-sft')
+        with environment({}):
+            self.assertEqual(image_model.choose(info), 'moss-image-sft')    # an unknown row is not chosen
+
+    def test_request_checks_and_words(self):
+        from freevideo_engine.image_gen import klein
+        self.assertEqual(klein.words('<Picture 1> is the photo, < Picture 2 > the face.'), 'image 1 is the photo, image 2 the face.')
+        self.assertEqual(klein.words('The age, hairstyle, glasses and accessories match image 1; hairline, glasses, accessories '
+                                     'and the collar; bare eyes, no glasses. He wears round glasses.'),
+                         'The age, hairstyle, accessories match image 1; hairline, accessories and the collar; bare eyes. '
+                         'He wears round glasses.')
+        klein.check_request(dict(images=['a', 'b']), [960, 544])
+        for value, size, code in ((dict(), [128, 544], 'invalid_dimensions'), (dict(), [960, 4096], 'invalid_dimensions'),
+                                  (dict(loras=[{'name': 'x'}]), [960, 544], 'invalid_request'),
+                                  (dict(layout=[]), [960, 544], 'invalid_request'),
+                                  (dict(images=list('abcde')), [960, 544], 'too_many_images')):
+            with self.subTest(code=code), self.assertRaises(ValueError) as caught:
+                klein.check_request(value, size)
+            self.assertEqual(str(caught.exception), code)
+
+    def test_pinned_files(self):
+        from freevideo_engine.image_gen import klein
+        self.assertEqual(len(klein.REVISION), 40)
+        self.assertEqual(klein.TOTAL_BYTES, 15980141329)
+        self.assertNotIn('flux-2-klein-4b.safetensors', [name for name, _, _ in klein.FILES])   # the single-file copy
+        self.assertTrue(all(len(sha) == 64 for _, _, sha in klein.FILES))
+
+    def test_imports_no_h3(self):
+        tree = ast.parse((PACKAGE / 'image_gen' / 'klein.py').read_text(encoding='utf-8'))
+        modules = {node.module or '' for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+        self.assertFalse([m for m in modules if 'vdn' in m.lower() or 'h3' in m.lower() or 'minimax' in m.lower()])
+        names = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module == 'diffusers'
+                 for alias in node.names}
+        self.assertEqual(names, {'Flux2KleinPipeline'})
+
+    def test_card_views_name_klein(self):
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        code = ("const m = await import(%s);"
+                "const info = {models: [{id: 'flux2-klein-4b', ready: true}, {id: 'qwen-image-2.1-turbo', ready: true}]};"
+                "const face = m.photoFaceModel(info);"
+                "const photo = m.photoPlan([{view: 'front', width: 832, height: 1472}], '', {faceModel: face});"
+                "const ai = m.aiPlan([], 'a man', {faceModel: face});"
+                "console.log(JSON.stringify({face, photo: photo.map(v => v.model), ai: ai.map(v => v.model),"
+                " h3words: photo.some(v => /[一-鿿]/.test(v.prompt)),"
+                " qwen: m.photoFaceModel({models: [{id: 'qwen-image-2.1-turbo', ready: true}]})}));"
+                ) % json.dumps((PACKAGE.parent / 'web' / 'cast_generate.js').as_uri())
+        result = json.loads(subprocess.run([node, '--input-type=module', '-e', code], capture_output=True, text=True,
+                                           check=True).stdout)
+        self.assertEqual(result, dict(face=self.KLEIN, photo=[self.KLEIN] * 4, ai=[self.KLEIN] * 4, h3words=False,
+                                      qwen='qwen-image-2.1-turbo'))
+
+
 if __name__ == '__main__':
     unittest.main()
 

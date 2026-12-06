@@ -114,13 +114,17 @@ INVALID_ERRORS = frozenset(('invalid_request', 'invalid_prompt', 'invalid_dimens
                             'invalid_layout', 'too_many_boxes', 'layout_too_long')) | LORA_ERRORS
 
 
-def wan_license_rows(rows):
+def wan_license_rows(rows, model_root=None):
     """Open-model modes (Wan 2.2, LTX-2.3) keep FreeVideo usable commercially: MiniMax H3 Image (its licence excludes
     the UK, EU, US and South Korea) is hidden, and Qwen-Image 2.1 (non-commercial licence) is shown off unless
-    FREEVIDEO_ALLOW_NONCOMMERCIAL is set, then labelled non-commercial. In H3 mode the rows are returned unchanged."""
-    from ..video_model import allow_noncommercial, open_mode
+    FREEVIDEO_ALLOW_NONCOMMERCIAL is set, then labelled non-commercial. LTX-2.3 mode adds FLUX.2 [klein] 4B
+    (Apache-2.0, image_gen/klein.py). In H3 mode the rows are returned unchanged."""
+    from ..video_model import allow_noncommercial, ltx_mode, open_mode
     if not open_mode():
         return rows
+    if ltx_mode():
+        from . import klein
+        rows = rows + [klein.row(model_root)]
     kept = []
     for row in rows:
         if row.get('id') == image_model.H3:
@@ -135,7 +139,9 @@ def wan_license_rows(rows):
 
 def wan_license_refusal(model):
     """'model_license' when an open-model mode forbids this picture model (None or an edit means Qwen-Image)."""
-    from ..video_model import allow_noncommercial, open_mode
+    from ..video_model import allow_noncommercial, ltx_mode, open_mode
+    if model == image_model.KLEIN:
+        return None if ltx_mode() else 'model_unavailable'
     if not open_mode() or model == image_model.MOSS:
         return None
     if model == image_model.H3 or not allow_noncommercial():
@@ -650,7 +656,7 @@ class Service:
                          else self.pack_row(self.moss_installer, moss_ready, moss_problem)))
         if mac:
             rows[-1]['unavailable_reason'] = 'platform'
-        return wan_license_rows(rows)
+        return wan_license_rows(rows, root)
 
     def _active_pack(self):
         """The image model this engine is downloading now (running or waiting for a video), or None."""
@@ -1183,11 +1189,11 @@ class Service:
             return {}
         if not isinstance(rows, dict):
             return {}
-        return {name: model for name, model in rows.items() if isinstance(model, str) and model in image_model.MODELS}
+        return {name: model for name, model in rows.items() if isinstance(model, str) and image_model.known(model)}
 
     def note_model(self, path, model):
         """Record the model that made a picture, and drop the records of pictures that are gone. A failed write only loses the label."""
-        if model not in image_model.MODELS:
+        if not image_model.known(model):
             return
         try:
             output = self.output_directory()
@@ -1635,7 +1641,7 @@ class Service:
         from .. import first_generation
         first_generation.mark()
         model = value.get('model')
-        if model is not None and model not in image_model.MODELS:
+        if model is not None and not image_model.known(model):
             raise ValueError('invalid_request')
         dimensions = [value.get(name) for name in ('width', 'height')]
         if model == image_model.H3:
@@ -1647,6 +1653,9 @@ class Service:
                 raise ValueError('invalid_dimensions')
             if any(value.get(name) is not None for name in ('mask', 'cast_view', 'loras')):
                 raise ValueError('invalid_request')
+        elif model == image_model.KLEIN:
+            from .klein import check_request
+            check_request(value, dimensions)
         elif model == image_model.MOSS:
             if any(type(size) is not int or not 256 <= size <= MOSS_MAX_SIDE for size in dimensions):
                 raise ValueError('invalid_dimensions')
@@ -1775,14 +1784,25 @@ class Service:
         self.last_machine = machine
         try:
             model = value.get('model') if isinstance(value, dict) else None
+            from ..video_model import ltx_mode
+            if model is None and action == 'generate' and isinstance(value, dict) and ltx_mode():
+                # LTX-2.3 mode: a picture that names no model (a scene's candidates, the engine's own card views) is
+                # FLUX.2 [klein]'s; without it installed the page says the picture model is missing.
+                value = dict(value, model=image_model.KLEIN)
+                model = image_model.KLEIN
             h3 = model == image_model.H3
             # A model this computer does not run (H3 Image on a Mac) is said so; its files are not looked for.
             if h3 and sys.platform == 'darwin':
                 raise ValueError('model_unavailable')
             if wan_license_refusal(model):
                 raise ValueError(wan_license_refusal(model))
-            moss = model == image_model.MOSS
-            if not image_pack.ready(machine['model_root'], group=self.model_group(model) or 'image'):
+            # FLUX.2 [klein] (LTX-2.3 mode) is planned in its worker like MOSS-Image: no Qwen preflight.
+            moss = model in (image_model.MOSS, image_model.KLEIN)
+            if model == image_model.KLEIN:
+                from . import klein
+                if not klein.ready(machine['model_root']):
+                    raise ValueError('pack_missing')
+            elif not image_pack.ready(machine['model_root'], group=self.model_group(model) or 'image'):
                 raise ValueError('pack_missing')
             if (h3 or moss) and action != 'generate':
                 raise ValueError('invalid_request')
@@ -1832,7 +1852,7 @@ class Service:
 
         ``beside`` (the view was opened, nothing more): a full warm-up only into room that is free; where loading
         the model would give back the video models the resident worker keeps, it reads the files ahead instead."""
-        if (not isinstance(value, dict) or value.get('model') not in image_model.MODELS
+        if (not isinstance(value, dict) or not image_model.known(value.get('model'))
                 or value.get('level', 'light') not in WARM_LEVELS or value.get('mode', 'eager') not in WARM_MODES
                 or not isinstance(value.get('beside', False), bool)):
             raise ValueError('invalid_request')
@@ -1840,6 +1860,8 @@ class Service:
         h3 = model == image_model.H3
         if wan_license_refusal(model):
             return dict(warm='skipped', reason='model_license')
+        if model == image_model.KLEIN:
+            return dict(warm='skipped', reason='model')     # klein loads for a picture (about 18 GB of RAM)
         if level == 'full' and value.get('beside'):
             # Read before the mutex: it may ask the resident worker what it holds.
             try:
@@ -2873,7 +2895,7 @@ class Service:
         The ladder is the one start-up fitting uses (32-pixel grid, 512 pixels at the least);
         the step grows with the size so a big canvas needs few tries. False at the smallest size.
         """
-        if (value.get('model') in (image_model.H3, image_model.MOSS) or row.get('code') != 'no_memory'
+        if (value.get('model') in (image_model.H3, image_model.MOSS, image_model.KLEIN) or row.get('code') != 'no_memory'
                 or row.get('stage') in ('load', 'text', 'encode')
                 or self.stop.is_set() or self.session_stop.is_set()):
             return False
@@ -2997,7 +3019,8 @@ class Service:
             # The picture session may have started the resident worker after this request was prepared.
             value['h3']['resident_endpoint'] = self.resident_endpoint()
         loading = True
-        limit = {image_model.H3: H3_INFERENCE_TIMEOUT, image_model.MOSS: MOSS_INFERENCE_TIMEOUT}.get(value.get('model'), INFERENCE_TIMEOUT)
+        limit = {image_model.H3: H3_INFERENCE_TIMEOUT, image_model.MOSS: MOSS_INFERENCE_TIMEOUT,
+                 image_model.KLEIN: MOSS_INFERENCE_TIMEOUT}.get(value.get('model'), INFERENCE_TIMEOUT)
         try:
             session.send(action='generate', **value)
         except OSError:

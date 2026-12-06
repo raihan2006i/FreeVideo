@@ -13,22 +13,32 @@ async function mountGenerator(options) {
     try {
         const {mountCastGenerate, castGenerateSupported} = await import('./cast_generate.js');
         if (typeof mountCastGenerate !== 'function' || (castGenerateSupported && !castGenerateSupported())) return null;
-        return await mountCastGenerate(options);
+        // LTX-2.3 mode's FLUX.2 [klein] takes no picture LoRAs (they are Qwen-Image's): a fixed empty list, no picker.
+        return await mountCastGenerate(CARDS ? {...options, loras: []} : options);
     } catch { return null; }
 }
 
 // A character's four views and their 1 x 4 sheet (cast_photo.js), from a photo, an uploaded picture or a description
 // (options.source: 'photo' | 'image' | 'ai').
 async function mountPhoto(options) {
-    // LTX-2.3 mode has no picture model that draws from reference pictures yet (MiniMax H3 Image is hidden, Qwen-Image 2.1
-    // is non-commercial), so a character's pictures are uploaded (video_engine.js CARDS).
-    if (CARDS) return null;
+    // LTX-2.3 mode makes a character's views with FLUX.2 [klein] 4B (MiniMax H3 Image is hidden, Qwen-Image 2.1 is
+    // non-commercial); without it installed, a character's pictures are uploaded (video_engine.js CARDS).
+    if (CARDS && !(await kleinReady(options))) return null;
     try {
         const {mountCastPhoto} = await import('./cast_photo.js');
         const {castGenerateSupported} = await import('./cast_generate.js');
         if (typeof mountCastPhoto !== 'function' || (castGenerateSupported && !castGenerateSupported())) return null;
         return mountCastPhoto(options);
     } catch { return null; }
+}
+
+// LTX-2.3 mode: whether the engine lists FLUX.2 [klein] 4B as installed (image_gen/klein.py).
+async function kleinReady({api} = {}) {
+    try {
+        const {createImageGenClient} = await import('./image_generation.js');
+        const info = await createImageGenClient(api ? api.fetchApi.bind(api) : globalThis.fetch.bind(globalThis)).info();
+        return Array.isArray(info?.models) && info.models.some(row => row?.id === 'flux2-klein-4b' && row.ready === true);
+    } catch { return false; }
 }
 
 const el = (tag, className, value) => {

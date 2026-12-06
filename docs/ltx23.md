@@ -29,7 +29,8 @@ the text reads (it is the text that counts, not this summary):
 - Sharing the weights (or a changed copy) means passing on the licence and its use restrictions.
 
 Like Wan mode, LTX mode keeps FreeVideo's picture and sound models to permissive ones by default (MiniMax H3 Image
-hidden; Qwen-Image 2.1 and Bandit Plus off unless `FREEVIDEO_ALLOW_NONCOMMERCIAL=1`).
+hidden; Qwen-Image 2.1 and Bandit Plus off unless `FREEVIDEO_ALLOW_NONCOMMERCIAL=1`). Card pictures are made with
+**FLUX.2 [klein] 4B** (Apache-2.0); its larger 9B sibling is non-commercial and is not used.
 
 ## What LTX-2.3 mode does
 
@@ -99,9 +100,13 @@ writes the part prompts gets the story with the names in it), in **Extend**, and
 carries its people's descriptions in words, as H3 mode does for a shot with its own first frame. A plain Agent request
 that sends reference pictures itself is still refused.
 
-New characters are made from your own pictures: in LTX mode the dialog shows the upload slots and a voice, and not
-**From a photo** or **Generate with AI**, which need a picture model that takes reference pictures (MiniMax H3 Image is
-hidden; Qwen-Image 2.1 is non-commercial).
+A character's pictures (face close-up, front, side and back) are made **From a photo** or by **Generate with AI** with
+FLUX.2 [klein] 4B (see Setup), and a scene's or prop's candidates too; without it installed the dialog shows only the
+upload slots. klein makes every view (H3 Image and Qwen-Image are not used), takes no picture LoRAs (the dialog hides
+the picker) and does not draw described clothes as a separate picture first; a masked repaint is drawn whole and only
+the masked part kept. On an RTX 3060 a close-up or front takes about 25-35 s, and a side or back, which read three
+pictures at 832 × 1472, about 90 s. The card prompts' checklist mention of glasses is left out for klein
+(`klein.words`): naming glasses made it draw them on a person without.
 
 ## Speed and memory
 
@@ -171,6 +176,17 @@ weights are about 88 GB.
    Run one FreeVideo at a time on a graphics card. A fast NVMe disk helps: the model is read from disk on every
    cold start.
 
+4. **Card pictures (optional): FLUX.2 [klein] 4B**, about 16 GB. Only the diffusers folders of the pinned revision
+   are needed (not the repo's single-file copy), in the picture models' folder, from FreeVideo's own Python:
+
+   ```
+   python -c "from huggingface_hub import snapshot_download; snapshot_download('black-forest-labs/FLUX.2-klein-4B', revision='e7b7dc27f91deacad38e78976d1f2b499d76a294', allow_patterns=['model_index.json', 'LICENSE.md', 'scheduler/*', 'text_encoder/*', 'tokenizer/*', 'transformer/*', 'vae/*'], local_dir=r'<FreeVideo engine folder>/models/image_gen/flux2-klein-4b')"
+   ```
+
+   It needs diffusers with `Flux2KleinPipeline` in the Python that runs FreeVideo's picture worker. It uses about
+   9 GB of card memory and 18 GB of RAM while it works; beside a kept LTX worker (about 28 GB) a 40 GB PC is short of
+   memory, and pictures then take longer.
+
 Instead of `machine.json`, `FREEVIDEO_LTX_PYTHON` and `FREEVIDEO_LTX_MODEL` can name the Python and the model folder;
 without either, FreeVideo uses Wan mode's Python if set, else `.venv` in its source folder, and
 `models/ltx23/LTX-2.3-Distilled-Diffusers` in the engine folder.
@@ -206,6 +222,8 @@ New files hold the LTX engine; existing files only branch on the switch.
 - `ltx_provision.py`: download, the 4-bit text encoder copy, `machine.json`.
 - `ltx_lora.py`: which LoRAs fit (folder and header check) and applying them as hooks in the worker.
 - `ltx_cast.py`: a card's words in the prompt; `web/ltx_cards.js`: a card picture's "Use as first frame".
+- `image_gen/klein.py`: FLUX.2 [klein] 4B, the card picture model: its pinned files, its line in the picture
+  models' list, the request checks and the picture worker's runner.
 - `agent/open_words.py`: what an assistant reads in LTX mode: the MCP server's instructions and tool descriptions
   (it asks the server's status for `video_model`), and the prompt guide's caption tip.
 
@@ -251,7 +269,10 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/agent/mcp.py` | the instructions, tool list and guide title in LTX wording when the status says `ltx23` (`open_words`) |
 | `freevideo_engine/lora_triggers.py` | in LTX mode, trigger words for LoRAs in the `ltx23` folder |
 | `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice, the LoRA tray, cards and @, and lengths over 10 s (made in parts) |
-| `web/cast_library.js` | in LTX mode a character's pictures are uploaded (no picture makers) and a card has a description box |
+| `web/cast_library.js` | in LTX mode a card has a description box, the photo and AI makers need klein installed, and scenes get no picture LoRAs |
+| `web/cast_generate.js`, `cast_photo.js` | klein (listed only in LTX mode) makes every view; klein installed counts as the picture models being there; no LoRA picker |
+| `freevideo_engine/image_gen/service.py` | LTX mode lists klein (`wan_license_rows`), refuses it in other modes, gives a picture that names no model to klein, and plans it in its worker like MOSS |
+| `freevideo_engine/image_gen/image_model.py`, `worker.py` | `known()` accepts klein in LTX mode only and the default choice is klein there; the worker's runner for it |
 | `web/library.js`, `studio.js` | a work's title (Creations, and the bar under the Create panel's player) is the scene's words with card names, not the raw `subject_definitions:` prompt (`ltx_cards.readablePrompt`) |
 | `web/lora_check.js` | the words for a LoRA outside the `ltx23` folder |
 

@@ -32,7 +32,9 @@ const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0] >>> 1;
 // The close-up names its model: Qwen-Image 2.1 when it is ready (it keeps a photo's likeness far better), else H3 Image
 // with the Chinese words H3 follows best. The front, side and back use the model the engine would use for any picture
 // (Qwen when a request names none); with H3 Image the only one ready, they name it too.
-export const PHOTO_FACE_MODELS = Object.freeze({qwen: 'qwen-image-2.1-turbo', h3: 'minimax-h3-image'});
+// klein: FLUX.2 [klein] 4B, LTX-2.3 mode's picture model (listed only there); like H3 Image it makes every view.
+export const PHOTO_FACE_MODELS = Object.freeze({qwen: 'qwen-image-2.1-turbo', h3: 'minimax-h3-image', klein: 'flux2-klein-4b'});
+const NAMES_EVERY_VIEW = [PHOTO_FACE_MODELS.h3, PHOTO_FACE_MODELS.klein];
 const PHOTO_WHO = 'The person in image 1';
 const BACKDROP = 'on a clean light grey background with soft even light';
 const WHO = '<Picture 1> is the original photo of this person and <Picture 2> is a close-up of the same person\'s face.';
@@ -70,9 +72,13 @@ export const PHOTO_PROMPTS = Object.freeze({
         + `relaxed, the whole body from the top of the head to the feet, ${BACKDROP}. The hair colour, hairstyle and hairline are `
         + `the same as in <Picture 2>. {BACKBODY} {CLOTHES} ${PHOTO_END}`,
 });
-// The close-up's model from the engine's model list: Qwen-Image 2.1 when ready, else H3 Image when ready, else none named.
+// The close-up's model from the engine's model list: FLUX.2 [klein] when ready (listed in LTX-2.3 mode only), else Qwen-Image
+// 2.1 when ready, else H3 Image when ready, else none named.
+// LTX-2.3 mode: FLUX.2 [klein] makes the pictures, so Qwen-Image's pack (the info's own "ready") is not needed.
+export const kleinReady = info => Array.isArray(info?.models) && info.models.some(row => row?.id === PHOTO_FACE_MODELS.klein && row.ready === true);
 export function photoFaceModel(info) {
     const ready = id => Array.isArray(info?.models) && info.models.some(row => row?.id === id && row.ready === true);
+    if (ready(PHOTO_FACE_MODELS.klein)) return PHOTO_FACE_MODELS.klein;
     return ready(PHOTO_FACE_MODELS.qwen) ? PHOTO_FACE_MODELS.qwen : ready(PHOTO_FACE_MODELS.h3) ? PHOTO_FACE_MODELS.h3 : '';
 }
 // From an uploaded picture of any style (a drawing, a render, a photo): the same steps and words as from a photo, in the
@@ -133,7 +139,7 @@ export function photoPlan(plan, outfit = '', {outfitImage = false, frontAsThird 
         : outfit ? `This person wears: ${outfit}. ${SWAP}` : asPhoto;
     const laterClothes = frontAsThird ? `The clothes, shoes and accessories are the same as in <Picture 3>, the front view${!outfitImage && outfit ? `: ${outfit}` : ''}.`
         : outfit ? `This person wears: ${outfit}. ${SWAP}` : asPhoto;
-    const viewModel = faceModel === PHOTO_FACE_MODELS.h3 ? {model: faceModel} : {};
+    const viewModel = NAMES_EVERY_VIEW.includes(faceModel) ? {model: faceModel} : {};
     const later = name => changed && frontAsThird ? {view: name, ...size(name), ...viewModel, refs: ['face', 'front'],
         // the same words, numbered for the two pictures: the close-up becomes <Picture 1>, the front <Picture 2>
         prompt: fromCloseUpAndFront(name, `The body shape, clothes, shoes and accessories are the same as in <Picture 3>, the front view${!outfitImage && outfit ? `: ${outfit}` : ''}.`)}
@@ -161,7 +167,7 @@ export function photoPlan(plan, outfit = '', {outfitImage = false, frontAsThird 
 export function aiPlan(plan, description, {outfitImage = false, faceModel = ''} = {}) {
     const who = String(description || '').trim().replace(/[.。]+$/, '');
     const front = plan.find(row => row.view === 'front') || {}, size = {width: front.width || 832, height: front.height || 1472};
-    const h3 = faceModel === PHOTO_FACE_MODELS.h3, viewModel = h3 ? {model: faceModel} : {};
+    const h3 = faceModel === PHOTO_FACE_MODELS.h3, viewModel = NAMES_EVERY_VIEW.includes(faceModel) ? {model: faceModel} : {};
     const later = name => ({view: name, ...size, ...viewModel, refs: ['face', 'front'],
         prompt: fromCloseUpAndFront(name, 'The body shape, clothes, shoes and accessories are the same as in <Picture 3>, the front view.',
             'The style of the picture is the same as in <Picture 3>. One picture of one person, sharp focus.')});
@@ -551,7 +557,7 @@ export function mountCastGenerate({container, api, text, t = text, viewURL, onSt
     const generator = createCastGenerator({client, kind, onChange: render, beforeGenerate: query => otherUsage.check(query)});
     let last = '';
 
-    function missing() { return info && !info.installed && !info.ready; }
+    function missing() { return info && !info.installed && !info.ready && !kleinReady(info); }
     function render(state = generator.state()) {
         const running = state.running;
         const isMissing = missing();
