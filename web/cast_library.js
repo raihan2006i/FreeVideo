@@ -6,6 +6,7 @@ import {userMessage} from './user_message.js';
 import { holdShortWordsIn } from './i18n.js';
 import { holdFileName } from './media_upload.js';
 import { CARDS } from './video_engine.js';
+import { describeCard } from './cast_describe.js';
 const CAST_ISSUE = ['Character library', '角色库'];
 
 // The optional generator owns its UI and job lifecycle; keep its contract here.
@@ -605,7 +606,15 @@ export function createCastLibrary({api, text, viewURL, uploadOne, onChange = () 
                 if (closed) return;
                 // LTX-2.3 mode: a video sees a card through its description; views made with AI give theirs when it is empty.
                 const madeFrom = keyOf(active) === 'ai' ? makerStates.ai?.description || '' : '';
-                const body = {name: name.value.trim(), ...(CARDS ? {description: about.value.trim() || madeFrom.slice(0, 1000) || null} : {}), images, ...(scene && pickedLoras ? {loras: pickedLoras} : {}), ...sound};
+                // A character with no words at all (from a photo, or uploaded) is described from its face and front views.
+                let described = '';
+                if (CARDS && !scene && !about.value.trim() && !madeFrom.trim()) {
+                    message(text('Describing the character…', '正在描述角色…'), true);
+                    described = await describeCard(api, images);
+                    if (closed) return;
+                    message('');
+                }
+                const body = {name: name.value.trim(), ...(CARDS ? {description: about.value.trim() || madeFrom.slice(0, 1000) || described || null} : {}), images, ...(scene && pickedLoras ? {loras: pickedLoras} : {}), ...sound};
                 await value(await (id ? agentSend(api, 'PATCH', path(id), {revision, ...body})
                     : agentPost(api, '/freevideo/agent/cast', {kind, ...body})), {voice: !!sound.voice});
                 maker?.markSaved?.();

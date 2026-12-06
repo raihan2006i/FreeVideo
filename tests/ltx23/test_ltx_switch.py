@@ -692,6 +692,24 @@ class Klein(unittest.TestCase):
                                       qwen='qwen-image-2.1-turbo'))
 
 
+    def test_described_cards_name_nothing_absent(self):
+        # A card saved with no words is described by Qwen3-VL (cast_describe.js); "no glasses" and the like are cut,
+        # because naming something makes a video model draw it.
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        code = ("const m = await import(%s); console.log(JSON.stringify(["
+                "'A man with short hair, stubble, and no glasses wears a navy suit.',"
+                "'a woman with red hair, no facial hair, wearing a green coat.',"
+                "'a man with no visible facial hair wearing a coat.'].map(m.cleanDescription)));"
+                ) % json.dumps((PACKAGE.parent / 'web' / 'cast_describe.js').as_uri())
+        out = subprocess.run([node, '--input-type=module', '-e', code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(json.loads(out.stdout), ['A man with short hair, stubble, wears a navy suit.',
+                                                  'a woman with red hair, wearing a green coat.', 'a man wearing a coat.'])
+
     def test_ai_views_keep_their_words(self):
         # The card dialog keeps the AI views' words as the card's description when it has none (cast_library.js).
         import json

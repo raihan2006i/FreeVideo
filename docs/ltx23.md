@@ -89,7 +89,10 @@ LoRAs from other people come with their own licences, usually the LTX-2 Communit
 In the Create panel, @-mention a character, scene or prop from the library as in H3 mode. LTX-2.3 takes no reference
 pictures or voices, so the card's name and description go into the prompt as plain sentences ("Maya: a woman with
 short red hair. Maya waves …") and its pictures and voice clip are not used. Write how the person looks and what they
-wear in the card's **Description** box: in LTX mode those words are all the video gets of the card. A card edited after
+wear in the card's **Description** box: in LTX mode those words are all the video gets of the card.
+A character saved with the box empty gets words anyway: views made with AI give theirs, and a card made from a photo
+or uploaded pictures is described from its face and front views by the prompt model (Qwen3-VL-4B, Apache-2.0, about
+15 s, `web/cast_describe.js`); words naming something absent ("no glasses") are cut, since naming it makes it drawn. A card edited after
 its @ mention gives the prompt its new description when it is saved. In the media list, a card's picture shows
 **+ First frame** (Use as first frame) instead of a role menu: it adds the card's front view (else another whole view, else the face)
 as the first frame, replacing one already chosen, and the card stays, so its words stay in the prompt. A card picture
@@ -271,7 +274,7 @@ Besides the files Wan mode branches in, LTX mode adds a few lines, each starting
 | `freevideo_engine/agent/mcp.py` | the instructions, tool list and guide title in LTX wording when the status says `ltx23` (`open_words`) |
 | `freevideo_engine/lora_triggers.py` | in LTX mode, trigger words for LoRAs in the `ltx23` folder |
 | `web/freevideo.js`, `glass/media_tray.js`, `studio.js`, `studio_extend.js` | last and middle frames, Extend, the licence notice, the LoRA tray, cards and @, and lengths over 10 s (made in parts) |
-| `web/cast_library.js` | in LTX mode a card has a description box (views made with AI give their words when it is empty), the photo and AI makers need klein installed, and scenes get no picture LoRAs |
+| `web/cast_library.js` | in LTX mode a card has a description box (views made with AI give their words when it is empty; otherwise `cast_describe.js` describes the face and front), the photo and AI makers need klein installed, and scenes get no picture LoRAs |
 | `web/cast_generate.js`, `cast_photo.js` | klein (listed only in LTX mode) makes every view; klein installed counts as the picture models being there; no LoRA picker |
 | `freevideo_engine/image_gen/service.py` | LTX mode lists klein (`wan_license_rows`), refuses it in other modes, gives a picture that names no model to klein, and plans it in its worker like MOSS |
 | `freevideo_engine/image_gen/image_model.py`, `worker.py` | `known()` accepts klein in LTX mode only and the default choice is klein there; klein's sizes (MOSS-Image's); the worker's runner for it |
