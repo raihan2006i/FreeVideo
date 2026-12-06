@@ -674,6 +674,12 @@ class AssistantWords(unittest.TestCase):
         picture = next(t for t in json.loads(tools) if t['name'] == 'freevideo_generate_image')
         self.assertIn('off in this mode', picture['inputSchema']['properties']['model']['description'])
         self.assertNotIn('H3', picture['inputSchema']['properties']['tier']['description'])
+        # Cards: klein's first frame from pictures that name their card, and how to turn it off.
+        for words in ('FLUX.2 [klein]', '"cast": card ID', 'card_frame false', '"card_frame": false'):
+            self.assertIn(words, instructions)
+        generate = next(t for t in json.loads(tools) if t['name'] == 'freevideo_generate')
+        self.assertIn('card_frame', json.dumps(generate))
+        self.assertNotIn('no reference pictures, clips or voices:', instructions)
 
     def test_h3_words_stay_without_the_field(self):
         from freevideo_engine.agent import mcp

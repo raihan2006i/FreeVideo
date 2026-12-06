@@ -10,8 +10,13 @@ LTX23 = 'ltx23'
 LTX_NOTE = """In this installation the video model is LTX-2.3 (an open model), not MiniMax H3. It makes the sound with the picture.
 Write prompts as the guide says; FreeVideo turns the sections into one plain description for LTX-2.3. One generation is at most
 about 10 seconds; a longer video is made in parts that continue each other. LTX-2.3 takes a first frame, a last frame and
-middle frames, but no reference pictures, clips or voices: a character, scene or prop card gives only its name and description,
-which FreeVideo writes into each prompt. Do not write "no subtitles" or similar: LTX-2.3 has no negative prompt, naming
+middle frames, but no reference pictures, clips or voices of its own. A character, scene or prop card gives its name and
+description, which FreeVideo writes into each prompt. When FLUX.2 [klein] is installed, a card's pictures can also start the
+video: pass them as references that each name their card ({"file": ..., "cast": card ID}, from the card's images) with no
+first or last frame, and klein draws a first frame with the cards' people in it (about 80 s, and the video model loads again,
+about 2 minutes more; plan and job estimates include it). card_frame false on the job, or "card_frame": false in a screenplay,
+keeps the cards' words only. Autopilot does this itself for each shot that starts afresh; a continuing shot starts from the
+shot before. Pictures that do not name a card are refused. Do not write "no subtitles" or similar: LTX-2.3 has no negative prompt, naming
 subtitles makes it draw them, and FreeVideo takes such words out. A feature LTX-2.3 cannot do answers with a plain message."""
 
 # Tool descriptions as they read in LTX-2.3 mode, by tool name.
@@ -22,8 +27,10 @@ LTX_TOOLS = {
         'video, up to 60 seconds, is cut into parts that continue each other and join automatically. Use this for any '
         'single video, also after freevideo_enhance_prompt (pass its job id as prompt, {from_job: id}); the drama tools '
         'are only for a film of several separately chosen shots. Optionally from a first frame, a last frame or middle '
-        'frames (files, local paths, or frames of earlier jobs); reference pictures, clips and voices are not available '
-        'with LTX-2.3. Returns the job; with wait, its result (video path and URL).')),
+        'frames (files, local paths, or frames of earlier jobs). Reference pictures only as cast card pictures, each naming '
+        'its card ({file, cast}): FLUX.2 [klein], when installed, draws the first frame with those people in it '
+        '(card_frame false: only the cards\' words, quicker); other reference pictures, clips and voices are not '
+        'available with LTX-2.3. Returns the job; with wait, its result (video path and URL).')),
     'freevideo_enhance_prompt': dict(description=(
         'Rewrite a rough idea (any language) into a complete prompt with the local VLM. To generate from the result, '
         'pass the enhance job id as the prompt, {"from_job": id}; do not retype the text.')),
