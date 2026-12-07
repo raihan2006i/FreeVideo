@@ -248,7 +248,8 @@ class Session:
         self.form['lan_access'] = False
         self.form.update({k: v for k, v in saved.items() if k in self.form})
         if ltx_only():
-            self.form['install_model'] = 'ltx'   # FreeVideo LTX installs LTX-2.3 alone (product.json)
+            # FreeVideo LTX installs LTX-2.3 alone, with Automatic setup (product.json)
+            self.form.update(install_model='ltx', environment_method='auto', offline_runtime='')
         if 'environment_method' not in saved and self.form['offline_runtime']:
             self.form['environment_method'] = 'manual'
         if self.form['model_method'] == 'reuse':
@@ -521,6 +522,8 @@ class Session:
         from .product import ltx_only
         if key == 'install_model' and ltx_only() and value != 'ltx':
             raise ValueError('This FreeVideo installs LTX-2.3 Video only')
+        if key == 'environment_method' and ltx_only() and value != 'auto':
+            raise ValueError('This FreeVideo installs LTX-2.3 with Automatic setup only')
         if self.form[key] == value:
             return
         if self.importer.state.get('status') == 'review':
@@ -822,6 +825,11 @@ class Session:
         return values
 
     def activate_offline(self, root):
+        from .product import ltx_only
+        if ltx_only():
+            # Upstream's offline packages carry MiniMax H3's environment and models; FreeVideo LTX downloads its own.
+            raise ValueError(self.t('Offline packages are for MiniMax H3; this FreeVideo installs LTX-2.3 with Automatic setup.',
+                                    '离线包用于 MiniMax H3；此 FreeVideo 通过自动安装来安装 LTX-2.3。'))
         from .offline_packages import check_runtime_platform
         check_runtime_platform()
         from .portable_launcher import PortableController

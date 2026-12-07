@@ -321,6 +321,12 @@ Automatic updates are off (`"updates": false`) until FreeVideo LTX publishes rel
 upstream's releases are never taken, and the launcher points to this repository's Releases page instead. Only one of
 the two can generate at a time on one graphics card.
 
+**Building the EXE** (Windows, Python 3.12 with `constraints/windows-launcher.txt`): `python scripts/build_windows.py
+--out <empty folder>` makes `dist/FreeVideo-LTX.exe` (named after product.json; upstream's build still makes
+`FreeVideo.exe`), with this build's name and publisher in its file details. It is not code-signed, so Windows
+SmartScreen warns about an unknown publisher on first run. The launcher of FreeVideo LTX offers neither MiniMax H3 nor
+upstream's offline packages (they carry H3's environment and models): setup is Automatic, LTX-2.3 alone.
+
 ## Command line
 
 ```

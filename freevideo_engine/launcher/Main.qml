@@ -624,7 +624,7 @@ ApplicationWindow {
                 Item { height: shortWindow ? 0 : 16 }
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 8; Layout.bottomMargin: shortWindow ? 0 : 10
-                    FText { objectName: "pageHeading"; horizontalAlignment: Text.AlignHCenter; text: s.page === "launcher" ? t("Your workspace", "工作空间") : s.page === "comfy" ? t("Set up FreeVideo", "安装 FreeVideo") : s.page === "models" ? t("Set up your models", "准备模型") : s.status === "review" ? t("Ready to install", "确认安装") : s.busy ? t("Setting things up", "正在准备 FreeVideo") : t("Continue your setup", "继续安装"); font.pixelSize: win.compact ? 26 : theme.hero; font.weight: Font.DemiBold; font.letterSpacing: -0.6; Layout.fillWidth: true }
+                    FText { objectName: "pageHeading"; horizontalAlignment: Text.AlignHCenter; text: s.page === "launcher" ? t("Your workspace", "工作空间") : s.page === "comfy" ? (win.productName === "FreeVideo" ? t("Set up FreeVideo", "安装 FreeVideo") : t("Set up {name}", "安装 {name}", {name: win.productName})) : s.page === "models" ? t("Set up your models", "准备模型") : s.status === "review" ? t("Ready to install", "确认安装") : s.busy ? t("Setting things up", "正在准备 FreeVideo") : t("Continue your setup", "继续安装"); font.pixelSize: win.compact ? 26 : theme.hero; font.weight: Font.DemiBold; font.letterSpacing: -0.6; Layout.fillWidth: true }
                     FText { objectName: "actionNotice"; visible: !!s.action_notice; text: s.action_notice || ""; color: theme.muted; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter }
                     RowLayout {
                         objectName: "mainPageAddress"; visible: s.action_notice_key === "update_page_failed" && !!(s.update && s.update.release_page); Layout.fillWidth: true; spacing: 8
@@ -761,7 +761,7 @@ ApplicationWindow {
                     FCard {
                         Layout.fillWidth: true; padding: shortWindow ? 16 : 22; spacing: 10
                         RowLayout {
-                            objectName: "environmentMethods"; visible: s.form.new_comfy && s.offline.runtime_supported !== false; Layout.fillWidth: true; spacing: 12
+                            objectName: "environmentMethods"; visible: s.form.new_comfy && s.offline.runtime_supported !== false && !(s.product && s.product.ltx_only); Layout.fillWidth: true; spacing: 12
                             FText { text: t("Install method", "安装方式"); font.weight: Font.DemiBold; Layout.fillWidth: true }
                             FSegmented {
                                 objectName: "environmentMethod"; Layout.preferredWidth: Math.min(340, parent.width * .72)
@@ -771,7 +771,7 @@ ApplicationWindow {
                                 Accessible.name: t("Install method", "安装方式")
                             }
                         }
-                        FDivider { visible: s.form.new_comfy && s.offline.runtime_supported !== false; Layout.fillWidth: true; Layout.topMargin: 4; Layout.bottomMargin: 4 }
+                        FDivider { visible: s.form.new_comfy && s.offline.runtime_supported !== false && !(s.product && s.product.ltx_only); Layout.fillWidth: true; Layout.topMargin: 4; Layout.bottomMargin: 4 }
                         FText { text: s.form.new_comfy ? t("Install location", "安装位置") : t("ComfyUI folder", "ComfyUI 目录"); font.weight: Font.DemiBold }
                         RowLayout {
                             Layout.fillWidth: true; spacing: 8

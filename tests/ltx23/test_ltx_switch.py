@@ -1738,3 +1738,27 @@ class ProductIdentity(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Automatic updates are off'):
                 launcher_update.latest_release()
             github.assert_not_called()
+
+
+class ProductBuild(unittest.TestCase):
+    """The Windows build names its EXE and metadata after the product; upstream's build is unchanged."""
+
+    def test_names(self):
+        import importlib, json, sys as _sys
+        from unittest import mock
+        from freevideo_engine import product
+        _sys.path.insert(0, str(PACKAGE.parent))
+        try:
+            build = importlib.import_module('scripts.build_windows')
+            source = importlib.import_module('freevideo_source_bootstrap')
+        except ImportError as error:
+            self.skipTest('build tools not importable here: %s' % error)
+        finally:
+            _sys.path.remove(str(PACKAGE.parent))
+        with mock.patch.object(product, '_value', [dict(product.UPSTREAM)]):
+            self.assertEqual((build.distribution_name(), build.publisher()), ('FreeVideo.exe', ('FlashML', 'FreeVideo launcher')))
+        with mock.patch.object(product, '_value', [dict(product.UPSTREAM, name='FreeVideo LTX', install_folder='FreeVideo-LTX',
+                                                        repository='someone/FreeVideo')]):
+            self.assertEqual((build.distribution_name(), build.publisher()),
+                             ('FreeVideo-LTX.exe', ('someone', 'FreeVideo LTX launcher')))
+        self.assertEqual(source.release_repository(), json.loads((PACKAGE / 'product.json').read_text(encoding='utf-8'))['repository'])

@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from freevideo_engine.desktop_runtime import check_launcher_dependencies, package_data_files, source_files
 from freevideo_engine.launcher_update import REPOSITORY, CHANNEL, TRACKS
+from freevideo_engine import product
 from freevideo_engine.release_notes import catalog, markdown
 from scripts.build_launcher_notices import collect as collect_notices
 from scripts.prune_qt_bundle import prune_qt_bundle, write_prune_report
@@ -67,6 +68,23 @@ def bundle_data_args(root):
     return arguments
 
 
+def publisher():
+    """CompanyName and FileDescription: upstream's own, or this build's (product.json)."""
+    if product.upstream():
+        return ('FlashML', 'FreeVideo launcher')
+    return (product.get('repository').split('/')[0], product.get('name') + ' launcher')
+
+
+def copyright_line():
+    # Apache-2.0: upstream's notice stays; a build of a fork adds its own name beside it.
+    return 'Copyright (c) FlashML' if product.upstream() else 'Copyright (c) FlashML and %s' % publisher()[0]
+
+
+def distribution_name():
+    """The file users download: FreeVideo.exe, or the product's own name (FreeVideo-LTX.exe) so the two never mix."""
+    return 'FreeVideo.exe' if product.upstream() else product.get('install_folder') + '.exe'
+
+
 def version_file(out, identity):
     """Write standard PE metadata so Windows can identify the publisher/product."""
     parts = tuple(int(part) for part in identity['version'].split('.'))
@@ -80,19 +98,20 @@ VSVersionInfo(
                    OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[StringFileInfo([
     StringTable('040904B0', [
-      StringStruct('CompanyName', 'FlashML'),
-      StringStruct('FileDescription', 'FreeVideo launcher'),
+      StringStruct('CompanyName', %r),
+      StringStruct('FileDescription', %r),
       StringStruct('FileVersion', '%s'),
       StringStruct('InternalName', 'FreeVideo'),
       StringStruct('OriginalFilename', 'FreeVideo.exe'),
-      StringStruct('ProductName', 'FreeVideo'),
+      StringStruct('ProductName', %r),
       StringStruct('ProductVersion', '%s'),
-      StringStruct('LegalCopyright', 'Copyright (c) FlashML'),
+      StringStruct('LegalCopyright', %r),
     ])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
 )
-''' % (version, version, identity['version'], identity.get('product_version', identity['version']))
+''' % ((version, version) + publisher() + (identity['version'], product.get('name'),
+          identity.get('product_version', identity['version']), copyright_line()))
     path = out / 'version-info.txt'
     path.write_text(text, encoding='utf-8')
     return path
@@ -227,8 +246,11 @@ def main():
     workpath = args.workpath.resolve() if args.workpath else None
     build_pyinstaller(command, out, onefolder=args.onefolder, workpath=workpath, datas=datas)
     executable = out / 'dist' / ('FreeVideo/FreeVideo.exe' if args.onefolder else 'FreeVideo.exe')
+    if distribution_name() != executable.name and not args.onefolder:
+        # The launcher copies itself as FreeVideo.exe into its installation; only the download gets the product's name.
+        executable = executable.rename(executable.with_name(distribution_name()))
     digest = hashlib.sha256(executable.read_bytes()).hexdigest()
-    (executable.parent / 'SHA256SUMS.txt').write_text(digest + '  FreeVideo.exe\n', encoding='utf-8')
+    (executable.parent / 'SHA256SUMS.txt').write_text(digest + '  ' + executable.name + '\n', encoding='utf-8')
     (executable.parent / 'launcher-build.json').write_text(json.dumps(identity, indent=2), encoding='utf-8')
     (executable.parent / 'RELEASE_NOTES.md').write_text(markdown(identity), encoding='utf-8')
     shutil.copytree(notices, executable.parent / 'licenses')

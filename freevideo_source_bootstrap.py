@@ -199,6 +199,17 @@ def atomic_json(path, value):
         temporary.unlink(missing_ok=True)
 
 
+def release_repository():
+    """The repository this build's releases come from: upstream's, or product.json's (FreeVideo LTX). Standard library
+    only, like the rest of this file (freevideo_engine/product.py reads the same file)."""
+    try:
+        value = json.loads((Path(__file__).resolve().parent / 'freevideo_engine' / 'product.json').read_text(encoding='utf-8'))
+        repository = value.get('repository') if isinstance(value, dict) and value.get('format') == 1 else None
+    except (OSError, ValueError):
+        repository = None
+    return repository if isinstance(repository, str) and re.fullmatch(r'[\w.-]+/[\w.-]+', repository) else 'FlashML-org/FreeVideo'
+
+
 def source_identity(value):
     return sha(canonical({k: value[k] for k in ('base', 'build', 'files', 'gui')}))
 
@@ -211,7 +222,7 @@ def manifest(value):
             not isinstance(build.get('version'), str) or not 1 <= len(build['version']) <= 64 or
             not re.fullmatch(r'[0-9a-f]{40,64}', str(build.get('revision', ''))) or
             type(build.get('built_at')) is not int or build['built_at'] <= 0 or
-            build.get('repository') != 'FlashML-org/FreeVideo' or build.get('schema') != 1 or
+            build.get('repository') != release_repository() or build.get('schema') != 1 or
             build.get('channel') not in ('windows-preview', 'macos-preview', 'linux-preview') or
             build.get('track', 'stable') != 'stable' or type(value.get('gui')) is not bool or
             not isinstance(files, dict) or not 1 <= len(files) <= MAX_FILES or
