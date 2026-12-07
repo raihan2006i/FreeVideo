@@ -1840,3 +1840,45 @@ class LtxExtras(unittest.TestCase):
         from freevideo_engine.component_licenses import named
         from freevideo_engine.ltx_extras import KLEIN_LICENSE
         self.assertEqual(named(KLEIN_LICENSE)['license'][0], 'Apache License 2.0')
+
+
+class LtxEnhanceRules(unittest.TestCase):
+    """Enhance in LTX-2.3 mode writes one plain paragraph (prompt_vlm/ltx_rules.py)."""
+
+    value = dict(text='A woman on a pier at dusk turns and says "We made it." Waves splash.', seconds=5.0, media=[], mode='t2va')
+
+    def test_plain_paragraph_kept_and_cleaned(self):
+        from freevideo_engine.prompt_vlm.ltx_rules import validate
+        text = ('A woman in a red coat stands on a wooden pier at dusk, then turns to the camera and says warmly, '
+                '"We made it." Waves splash against the posts. No subtitles, no on-screen text.')
+        result = validate(text, self.value)
+        self.assertIn('"We made it."', result)
+        self.assertNotIn('subtitles', result.lower())
+
+    def test_h3_sections_markup_and_lists_refused(self):
+        from freevideo_engine.prompt_vlm.ltx_rules import validate
+        from freevideo_engine.prompt_vlm.rules import InvalidOutput
+        for text in ('detailed_description: A woman says "We made it."\noverall_soundscape: waves',
+                     'A woman says (S1) <d>[English] We made it.</d>',
+                     '- A woman on a pier\n- She says "We made it."'):
+            with self.assertRaises(InvalidOutput) as caught:
+                validate(text, self.value)
+            self.assertEqual(caught.exception.details['condition'], 'headings')
+
+    def test_lost_dialogue_refused(self):
+        from freevideo_engine.prompt_vlm.ltx_rules import validate
+        from freevideo_engine.prompt_vlm.rules import InvalidOutput
+        with self.assertRaises(InvalidOutput) as caught:
+            validate('A woman on a pier at dusk turns to the camera and smiles as waves splash.', self.value)
+        self.assertEqual(caught.exception.details['condition'], 'missing_text')
+
+    def test_picture_labels_removed_and_instruction_plain(self):
+        from freevideo_engine.prompt_vlm.ltx_rules import instruction, validate
+        value = dict(self.value, media=[dict(file='a.png', role='first', kind='image', number=1)])
+        self.assertNotIn('<Picture', validate('A woman from <Picture 1> turns and says "We made it." Waves splash.', value))
+        self.assertIn('opening frame', instruction(value))
+        self.assertNotIn('MiniMax', instruction(value))
+
+    def test_emphasis_marks_removed(self):
+        from freevideo_engine.prompt_vlm.ltx_rules import clean
+        self.assertEqual(clean('A mango falls with a soft *thud* and a __splash__.'), 'A mango falls with a soft thud and a splash.')

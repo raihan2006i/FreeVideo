@@ -357,6 +357,10 @@ class Service:
             if not assets.settle(root):
                 raise ValueError('model_missing')
             value = rules.request(self.without_unopenable(value))
+            from ..video_model import ltx_mode
+            if value.get('mode') != 'image' and ltx_mode():
+                # LTX-2.3 mode: Enhance writes LTX's plain paragraph, not MiniMax H3's sections (ltx_rules).
+                value['engine'] = 'ltx23'
             from ..comfy_assets import resolve_assets
             resolved = resolve_assets(json.dumps([dict(file=row['file'], role=row['role']) for row in value['media']]),
                                       self.input_directory())
@@ -850,6 +854,9 @@ class Service:
                     rules.validate_image(result.get('text'), value)
                 elif value.get('mode') == 'reverse':
                     rules.validate_reverse(result.get('text'), value)
+                elif value.get('engine') == 'ltx23':
+                    from .ltx_rules import validate as ltx_validate
+                    ltx_validate(result.get('text'), value)
                 else:
                     try:
                         rules.validate_output(result.get('text'), value)

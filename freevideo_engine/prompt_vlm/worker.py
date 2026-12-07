@@ -206,7 +206,7 @@ def begin(stats):
         stats['available_memory_at_start_bytes'] = available_memory()
     import hashlib
     stats['code_sha256'] = {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
-                            for name in ('core.py', 'worker.py', 'rules.py')}
+                            for name in ('core.py', 'worker.py', 'rules.py', 'ltx_rules.py')}
     emit(phase='loading', diagnostics=dict(stats))
     torch, transformers = import_dependencies()
     if 'prewarm_import_seconds' not in stats:
@@ -740,6 +740,10 @@ def validate_rewrite(text, value, stats, retried=False):
 
 
 def rewrite(folder, value, stats):
+    if value.get('engine') == 'ltx23':
+        # LTX-2.3 mode: one plain paragraph instead of MiniMax H3's sections (ltx_rules).
+        from .ltx_rules import rewrite as ltx_rewrite
+        return ltx_rewrite(folder, value, stats)
     stats.update(stage='imports', pid=os.getpid(), image_count=len(value['media']),
                  mode=value['mode'], dtype='bfloat16', attention='sdpa', kv_cache='dynamic',
                  backend='transformers', accelerations=[],
