@@ -6,7 +6,8 @@ also needs bitsandbytes):
     .venv\\Scripts\\python -m freevideo_engine.ltx_provision --root <FreeVideo engine folder> [--model DIR]
         [--download] [--encoder-copy]
 
-Fetches only the LTX-2.3 repository (LTX-2 Community License Agreement); never an H3 / VDN file. Without --download
+Fetches only the LTX-2.3 repository (LTX-2 Community License Agreement), its pinned revision with every file's
+sha256 (ltx_pack); never an H3 / VDN file. Without --download
 an existing model folder is checked. machine.json gains ltx_model and ltx_python; nothing else in it changes.
 
 --encoder-copy makes the ready-made 4-bit Gemma text encoder beside the model now (about a minute and 7.8 GB on
@@ -27,9 +28,23 @@ def default_model(root):
     return Path(root) / 'models' / 'ltx23' / MODEL_FOLDER
 
 
-def download(model, revision=None):
-    from huggingface_hub import snapshot_download
-    snapshot_download(REPOSITORY, revision=revision, local_dir=str(model))
+def download(model, revision=None, *, root=None):
+    """The pinned revision's files (ltx_pack.json), hash-checked and resumable; --revision fetches another
+    revision with huggingface_hub instead, unchecked."""
+    if revision:
+        from huggingface_hub import snapshot_download
+        snapshot_download(REPOSITORY, revision=revision, local_dir=str(model))
+        return
+    from . import ltx_pack
+    shown = {}
+
+    def progress(value):
+        step = (value['phase'], int(100 * value['done'] / max(1, value['total'])) // 5)
+        if step != shown.get('step'):
+            shown['step'] = step
+            print('%s %d%% of %.1f GB' % ('Checking' if value['phase'] == 'verify' else 'Downloading',
+                                         5 * step[1], value['total'] / 1e9), flush=True)
+    ltx_pack.install(model, progress, engine_root=root)
 
 
 def record(root, model, python):
@@ -65,14 +80,15 @@ def main(argv=None):
                         % MODEL_FOLDER)
     parser.add_argument('--download', action='store_true',
                         help='Download missing files from %s (about 88 GB)' % REPOSITORY)
-    parser.add_argument('--revision', help='Repository revision to download (default: main)')
+    parser.add_argument('--revision', help='Another repository revision to download, unchecked (default: the pinned '
+                        'revision in ltx_pack.json, every file hash-checked)')
     parser.add_argument('--encoder-copy', action='store_true',
                         help='Make the 4-bit text encoder copy now (7.8 GB, needs bitsandbytes and a GPU)')
     args = parser.parse_args(argv)
     model = (args.model or default_model(args.root)).expanduser().resolve()
     if args.download:
         model.mkdir(parents=True, exist_ok=True)
-        download(model, args.revision)
+        download(model, args.revision, root=args.root)
     from .ltx_generate import LtxSetupError, ltx_model
     try:
         ltx_model(environ={'FREEVIDEO_LTX_MODEL': str(model)})  # every part present, or a plain message

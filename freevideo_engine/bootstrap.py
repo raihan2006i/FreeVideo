@@ -309,6 +309,25 @@ def environment_in_place(row, python_version):
 
 
 ENVIRONMENT_MARGIN_GIB = 5
+# LTX-2.3's own environment beside the unified one (diffusers 0.43, bitsandbytes; torch is linked from the uv cache).
+LTX_ENVIRONMENT_GIB = 6
+LTX_LICENSE = 'https://huggingface.co/Lightricks/LTX-2.3/blob/main/LICENSE'
+
+
+def ltx_plan(args, root, model_dir, saved, errors, *, mac_target=False, arm64=False):
+    """Setup's LTX-2.3 choice: where its weights go (or the existing folder named with --ltx-model, used where it
+    is), what is still to download, from sizes only (ltx_pack.status). Nothing of MiniMax H3 is planned."""
+    from . import ltx_pack
+    from .ltx_generate import MODEL_FOLDER
+    if mac_target or arm64:
+        errors.append('LTX-2.3 mode needs an NVIDIA graphics card on Windows x64 or Linux; choose MiniMax H3 here.')
+    named = getattr(args, 'ltx_model', None) or saved.get('ltx_model')
+    model = Path(named).expanduser().resolve() if named else Path(model_dir).parent / 'ltx23' / MODEL_FOLDER
+    found = ltx_pack.status(model)
+    spec = ltx_pack.catalog()
+    return dict(model=str(model), existing=bool(named), repo=spec['repo'], revision=spec['revision'],
+                total_bytes=found['total_bytes'], download_bytes=found['missing_bytes'],
+                check_files=len(found['unchecked']), python=str(Path(root) / 'envs' / 'ltx'))
 
 
 def environment_allowance_gib(dependencies, *, mac, layout, python_version, linux=False):
@@ -768,13 +787,17 @@ def plan(args, *, local_progress=None, stage=None):
         sampling_caches = prior['sampling_caches'] if isinstance(prior.get('sampling_caches'), bool) else not saved.get('ready')
     sampling_caches = bool(sampling_caches)
     only_image = getattr(args, 'only', 'all') == 'image'
+    # LTX-2.3 instead of MiniMax H3: no H3 / VDN file is planned; LTX's own weights and environment are (ltx_pack).
+    only_ltx = getattr(args, 'only', 'all') == 'ltx'
+    ltx = ltx_plan(args, root, model_dir, saved, errors, mac_target=mac_target,
+                   arm64=windows_target and windows_arm64('Windows', target_machine)) if only_ltx else None
     image_group = image_download = None
     if only_image:
         from .image_gen import image_pack
         image_group = 'h3-image:' + image_pack.default_tier()
         found = image_pack.status(model_dir, group=image_group)
         image_download = found['total_bytes'] - found['verified_bytes']
-    files = [] if only_image else installation_model_files(prepared, reuse_cache, sampling_caches)
+    files = [] if only_image or only_ltx else installation_model_files(prepared, reuse_cache, sampling_caches)
     local_reuse = None
     local_folder = getattr(args, 'reuse_models', None)
     local_manifest = getattr(args, 'reuse_models_manifest', None)
@@ -934,7 +957,13 @@ def plan(args, *, local_progress=None, stage=None):
     linux_target = not mac_target and not windows_target
     environment_gib = environment_allowance_gib(dependencies, mac=mac_target, layout=layout, python_version=python_version,
                                                 linux=linux_target)
-    extra = (0 if reuse_cache or prepared else 52) + environment_gib + (ENVIRONMENT_MARGIN_GIB if linux_target else 10)
+    extra = (0 if reuse_cache or prepared or only_ltx else 52) + environment_gib + (ENVIRONMENT_MARGIN_GIB if linux_target else 10)
+    if ltx:
+        # LTX's weights and its own Python environment (torch comes from the uv cache the unified one fills).
+        device = existing_parent(Path(ltx['model']))
+        entry = groups.setdefault(str(device), {'path': str(device), 'needed_bytes': 0, 'free_bytes': disk_space.free_bytes(device)})
+        entry['needed_bytes'] += ltx['download_bytes']
+        extra += LTX_ENVIRONMENT_GIB
     frontend = None
     if getattr(args, 'frontend_root', None):
         frontend = dict(root=str(args.frontend_root.expanduser().resolve()),
@@ -1035,8 +1064,9 @@ def plan(args, *, local_progress=None, stage=None):
                                 if snapshot.get('git_found') else '')),
             'wheel_cache': str(Path(getattr(args, 'wheel_cache', None) or saved.get('wheel_cache') or root / 'wheels').expanduser().resolve()),
             'rebuild_sage': getattr(args, 'rebuild_sage', False),
-            'only': 'image' if only_image else 'all', 'image_group': image_group,
-            'model_download_bytes': (image_download if only_image else
+            'only': 'image' if only_image else 'ltx' if only_ltx else 'all', 'image_group': image_group,
+            **({'ltx': ltx} if ltx else {}),
+            'model_download_bytes': (image_download if only_image else ltx['download_bytes'] if ltx else
                                      sum(r['bytes'] for r in files) - present - (local_reuse or {}).get('reused_bytes', 0)),
             'package_download_bytes': package_download_bytes,
             'existing_model_bytes_size_matched': present, 'disks': disk_plan['disks'],
@@ -1055,6 +1085,17 @@ def plan(args, *, local_progress=None, stage=None):
             'licenses': ['https://huggingface.co/OpenVDN/vdn-minimax-h3/blob/751739ee5b9e3ac802dca5d5111075fdaeb47885/LICENSE',
                          'https://huggingface.co/t8star/Vdn-Minimax-H3-Comfy',
                          'https://docs.nvidia.com/cuda/eula/index.html']}
+    if ltx:
+        value['steps'] = ['Install isolated uv/Python, the shared CUDA environment and an environment for LTX-2.3',
+                          'Download and verify LTX-2.3 Distilled (%s, pinned revision, every file hash-checked)' % ltx['repo'],
+                          'Install verified Windows Triton / Sage2 wheels' if windows_target else 'Install a local CUDA compiler and build Sage2 for the detected GPU only',
+                          'Execute small kernel probes and save machine configuration (LTX-2.3 mode)']
+        value['licenses'] = [LTX_LICENSE, 'https://docs.nvidia.com/cuda/eula/index.html']
+        # No MiniMax H3 model is prepared, reused or tidied: the review says what LTX-2.3 gets instead.
+        value.update(prepared_model=None, reuse_cache=None, model_source='ltx',
+                     model_source_reason='LTX-2.3 Distilled, the open model, used as downloaded',
+                     storage_preparation='LTX-2.3 is used as downloaded; nothing is converted',
+                     storage_cleanup='Nothing is removed')
     from .model_guidance import download_files
     value['download_files'] = download_files(model_entries)
     value['download_files_verified'] = all(status != 'found' for _, status in model_entries)
@@ -1092,6 +1133,11 @@ def display(value, ui=None, *, verbose=False):
             rows.append((label, value[key]))
     rows.append(('Model download', '~%.1f GiB; Python / GPU packages are additional' % (value['model_download_bytes']/GiB)
                  if value['model_download_bytes'] else 'No new model files expected · verify existing files'))
+    if value.get('ltx'):
+        ltx = value['ltx']
+        rows.append(('Video model', 'LTX-2.3 Distilled (open model, LTX-2 Community License) · ' +
+                     ('existing folder, every file hash-checked: ' if ltx['existing'] else 'downloaded to ') + ltx['model']))
+        rows.append(('MiniMax H3', 'Not installed; no MiniMax H3 / VDN file is downloaded'))
     if value.get('package_download_bytes'):
         rows.append(('Package download', '~%.1f GiB to replace changed PyTorch files' % (value['package_download_bytes']/GiB)))
     from .model_repair import review_lines
@@ -1109,18 +1155,23 @@ def display(value, ui=None, *, verbose=False):
         label = 'Peak disk space' if len(value['disks']) == 1 else 'Disk ' + disk['paths'][0]
         rows.append((label, '~%.1f GiB additional needed · %.1f GiB free' % (disk['needed_bytes']/GiB, disk['free_bytes']/GiB)))
     prepared = value.get('prepared_model')
-    rows.append(('Storage', 'Download slim %s model · no local conversion' % prepared_precision(prepared) if prepared else
-                 ('Reuse prepared %s cache' % ('ConvRot int8' if value.get('prepared_format') == 'int8_convrot' else 'FP8'))
-                 if value['reuse_cache'] else 'Prepare compact FP8 model'))
-    if prepared:
-        rows.append(('Prepared model', prepared['repo'] + ' · ' + prepared['scale_granularity'] +
-                     (' · private, authorized HF token required' if prepared.get('private') else '')))
-    elif value.get('model_source') == 'source':
-        rows.append(('Model source', value['model_source_reason']))
-    rows.append(('Original weights', 'Not downloaded; fixed AdaLN tables included' if prepared else
-                 'Remove verified conversion inputs downloaded/copied here; keep borrowed originals'
-                 if value.get('storage', 'compact') == 'compact' else 'Keep original weights for future conversion'))
-    setup_ram = 'Bounded model verification; no local conversion' if prepared else 'About 4–8 GiB for model preparation'
+    if value.get('ltx'):
+        # LTX-2.3 mode: nothing of MiniMax H3's model is prepared, converted or tidied.
+        rows.append(('Storage', value['storage_preparation']))
+        setup_ram = 'Bounded model verification; no model preparation'
+    else:
+        rows.append(('Storage', 'Download slim %s model · no local conversion' % prepared_precision(prepared) if prepared else
+                     ('Reuse prepared %s cache' % ('ConvRot int8' if value.get('prepared_format') == 'int8_convrot' else 'FP8'))
+                     if value['reuse_cache'] else 'Prepare compact FP8 model'))
+        if prepared:
+            rows.append(('Prepared model', prepared['repo'] + ' · ' + prepared['scale_granularity'] +
+                         (' · private, authorized HF token required' if prepared.get('private') else '')))
+        elif value.get('model_source') == 'source':
+            rows.append(('Model source', value['model_source_reason']))
+        rows.append(('Original weights', 'Not downloaded; fixed AdaLN tables included' if prepared else
+                     'Remove verified conversion inputs downloaded/copied here; keep borrowed originals'
+                     if value.get('storage', 'compact') == 'compact' else 'Keep original weights for future conversion'))
+        setup_ram = 'Bounded model verification; no local conversion' if prepared else 'About 4–8 GiB for model preparation'
     if value.get('build'):
         setup_ram += ' · up to ~%.1f GiB for compilation' % (value['build']['estimated_peak_bytes']/GiB)
     rows.append(('Setup RAM', setup_ram))
@@ -1148,7 +1199,8 @@ def display(value, ui=None, *, verbose=False):
                  + (' · compare proxy / direct' if networking.get('proxy_configured') or networking.get('git_proxy_configured') else '')))
     ui.panel('FreeVideo / ' + h['system'] + ' setup', rows)
     ui.write('Space and memory are estimates. Setup checks your GPU before marking it ready.\n')
-    ui.write('Model licenses: MiniMax H3, H3 text encoder.\n' if value.get('device_backend') == 'mps' else
+    ui.write('Model / toolkit licenses: LTX-2 Community License (LTX-2.3), NVIDIA CUDA.\n' if value.get('ltx') else
+             'Model licenses: MiniMax H3, H3 text encoder.\n' if value.get('device_backend') == 'mps' else
              'Model / toolkit licenses: MiniMax H3, H3 text encoder, NVIDIA CUDA.\n')
     ui.write('Use --verbose for full details and license links, or enter d at confirmation.\n')
     for error in value['errors']:
@@ -1838,7 +1890,8 @@ class Installer:
             self.spec['encoder']['comfy_url'], self.spec['encoder']['comfy_commit'],
             sparse=['/comfy/', '/utils/', '/folder_paths.py', '/node_helpers.py', '/LICENSE']), after=('git',))
         pythons = {}
-        for name in environment_names(self.layout):
+        ltx = self.plan.get('only') == 'ltx'
+        for name in environment_names(self.layout) + (('ltx',) if ltx else ()):
             spec = environment_spec(name, self.system)
             venv = self.root / 'envs' / name
             python = venv_python(venv, self.system)
@@ -1925,6 +1978,16 @@ class Installer:
         # source setup, encoder checks or acceleration compilation.
         if self.plan.get('only') == 'image':
             task('models', self.install_image_only, ('runtime',))
+        elif ltx:
+            # LTX-2.3 mode: its weights (ltx_pack) and its packages; nothing of MiniMax H3's models.
+            from .environments import LTX_PACKAGES
+            task('models', self.install_ltx, ('runtime',))
+            task('ltx-packages', lambda: self.packages('ltx-packages', self.repairing(
+                [uv, 'pip', 'install', '--python', pythons['ltx'], *LTX_PACKAGES, '-c', constraints_file('ltx', self.system)],
+                pythons['ltx'], 'ltx')), ('ltx-torch',), ('environment:ltx',))
+            task('ltx-check', lambda: self.command('ltx-check', [pythons['ltx'], '-c',
+                'import torch, diffusers; from diffusers import LTX2Pipeline; print(torch.__version__, diffusers.__version__)']),
+                ('ltx-packages',))
         else:
             task('models', lambda: self.command('models', [python, '-m', 'freevideo_engine.provision',
                 '--plan', self.run_dir / 'plan.json']), ('runtime',))
@@ -1994,6 +2057,31 @@ class Installer:
             if error.reason == 'confirm_replace':
                 raise ValueError(model_repair.FILE_CHANGED + ' ' + ', '.join(row['path'] for row in error.details['replace'])) from error
             raise
+        except BaseException:
+            self.ui.end(key, success=False)
+            raise
+        self.ui.end(key, detail='Verified and ready')
+        self.write_encoder_paths()
+
+    def install_ltx(self):
+        """LTX-2.3 Distilled's pinned files (ltx_pack): a folder named with --ltx-model is checked where it is."""
+        from . import ltx_pack
+        key = 'ltx-model'
+        self.ui.begin(key, 'Download LTX-2.3', detail='Check, download and verify the LTX-2.3 model files')
+        def progress(value):
+            done, total = value.get('done') or 0, value.get('total') or 0
+            verify = value.get('phase') == 'verify'
+            self.ui.update(key, done=done, total=total, unit='bytes', activity='verify' if verify else 'download',
+                           name='LTX-2.3', detail=('Checking %.1f GiB / %.1f GiB' if verify else '%.1f GiB / %.1f GiB')
+                           % (done / 2**30, total / 2**30))
+        def check():
+            if self.cancel.is_set():
+                raise RuntimeError('Installation cancelled; partial download retained.')
+        try:
+            ltx_pack.install(Path(self.plan['ltx']['model']), progress, check, engine_root=self.root)
+        except ltx_pack.PackError as error:
+            self.ui.end(key, success=False)
+            raise RuntimeError('LTX-2.3 download failed: ' + error.reason) from error
         except BaseException:
             self.ui.end(key, success=False)
             raise
@@ -2559,6 +2647,9 @@ class Installer:
             'base': str(Path(self.plan['model_dir']) / 'h3-base'),
             'checkpoint': str(Path(self.plan['model_dir']) / 'stage-dmd-step-250'),
             **({'video_model': False, 'image_group': self.plan['image_group']} if self.plan.get('only') == 'image' else
+               # LTX-2.3 mode: FreeVideo starts with FREEVIDEO_VIDEO_MODEL=ltx23 (managed.video_engine_environment).
+               {'video_model': False, 'video_engine': 'ltx23', 'ltx_model': self.plan['ltx']['model'],
+                'ltx_python': str(venv_python(self.root / 'envs' / 'ltx', self.system))} if self.plan.get('only') == 'ltx' else
                {'cache': json.loads(prepared.read_text(encoding='utf-8'))['cache']}),
             'encoder': self.spec['models']['encoder_file'].split('/')[-1],
             'model_paths': str(self.root / 'encoder-paths.yaml'),
@@ -2585,7 +2676,7 @@ class Installer:
         if receipt is None:
             self.command('kernels', [python, '-m', 'freevideo_engine', 'doctor', '--probe',
                                           *(['--require-paths'] if paths else []),
-                                          *(['--without-video-models'] if paths and self.plan.get('only') == 'image' else []), '--out', kernel_report])
+                                          *(['--without-video-models'] if paths and self.plan.get('only') in ('image', 'ltx') else []), '--out', kernel_report])
         else:
             save(kernel_report, receipt)
             self.ui.event('setup_cache', key='kernels', detail='Reused matching GPU kernel checks')
@@ -2593,7 +2684,7 @@ class Installer:
                 # The receipt may come from the precheck, which does not look at the model folders.  Check only the
                 # folders now (no probe, so the receipt stays as it is); a missing one fails this step as a fresh run would.
                 self.command('kernels', [python, '-m', 'freevideo_engine', 'doctor', '--require-paths',
-                                              *(['--without-video-models'] if self.plan.get('only') == 'image' else []),
+                                              *(['--without-video-models'] if self.plan.get('only') in ('image', 'ltx') else []),
                                               '--out', Path(kernel_report).with_name('kernel-paths.json')])
 
     def record_kernel_validation(self, results, kernel_report):
@@ -2662,7 +2753,8 @@ class Installer:
         python, encoder_python = self.pythons['engine'], self.pythons['encoder']
         prepared = self.run_dir / 'prepared.json'
         self.ui.phase('Optimize model storage', total - 3, total)
-        image_only = self.plan.get('only') == 'image'
+        # Picture-only and LTX-2.3 setups have no MiniMax H3 model to prepare or tidy.
+        image_only = self.plan.get('only') in ('image', 'ltx')
         if not image_only:
             self.command('prepare', [python, '-m', 'freevideo_engine.provision', '--plan', self.run_dir / 'plan.json',
                                     '--prepare', '--out', prepared])
@@ -2842,8 +2934,12 @@ def run_main(argv, shown):
     parser.add_argument('--sampling-caches', action=argparse.BooleanOptionalAction, default=None,
                         help='Install every quality level in advance (default for new installations; existing ones keep '
                              'their choice). The default 8 + 3 refinement tables are always installed.')
-    parser.add_argument('--only', choices=('all', 'image'), default='all',
-                        help='image: install only the MiniMax H3 Image model, without the video model; the video model can be added later')
+    parser.add_argument('--only', choices=('all', 'image', 'ltx'), default='all',
+                        help='image: install only the MiniMax H3 Image model, without the video model; the video model can be added later. '
+                             'ltx: LTX-2.3 mode, the open LTX-2.3 Distilled model (about 95 GB) and its own environment instead of '
+                             'MiniMax H3; no H3 / VDN file is downloaded')
+    parser.add_argument('--ltx-model', type=Path,
+                        help='With --only ltx: an existing LTX-2.3 Distilled (diffusers) folder, checked and used where it is')
     parser.add_argument('--image-model', action='store_true',
                         help='After setup, also download the optional image generation model (about 16 GiB). '
                              'A failure here does not fail setup; the launcher can download it later')
@@ -3005,7 +3101,8 @@ def run_main(argv, shown):
     if installer.state['status'] == 'complete':
         if args.verbose:
             print('Configuration: %s' % (installer.root / 'machine.json'))
-        if args.image_model and platform.system() != 'Darwin':
+        # Qwen-Image (non-commercial) is not fetched for LTX-2.3 mode; klein installs from its Images page.
+        if args.image_model and platform.system() != 'Darwin' and getattr(args, 'only', 'all') != 'ltx':
             install_image_model(installer.root, value['model_dir'])
         from .comfy_service import after_setup, continues_after_setup
         if continues_after_setup(no_launch=args.no_launch, approved_plan=args.approved_plan):

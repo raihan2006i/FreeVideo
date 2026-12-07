@@ -1296,7 +1296,7 @@ class Controller:
                 ready = (not values.get('sampling_caches') or machine.get('video_model') is False
                          or sampling_installed(machine))
                 # An installation without the video model sets up again when the video model is asked for.
-                if machine.get('video_model') is False and values.get('only') != 'image':
+                if machine.get('video_model') is False and values.get('only') not in ('image', 'ltx'):
                     ready = False
             except (OSError, ValueError, KeyError):
                 pass

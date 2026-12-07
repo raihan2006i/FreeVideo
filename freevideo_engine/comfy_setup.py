@@ -352,6 +352,15 @@ class Setup:
             arguments.append('--download-list')
         if value.get('only') == 'image':
             arguments += ['--only', 'image']
+        elif value.get('only') == 'ltx':
+            # LTX-2.3 mode instead of MiniMax H3 (bootstrap ltx_plan); an existing model folder is used where it is.
+            arguments += ['--only', 'ltx']
+            folder = value.get('ltx_model')
+            if folder:
+                if not isinstance(folder, str) or len(folder) > 4096:
+                    raise ValueError('Choose the LTX-2.3 model folder')
+                windows_names.check(folder)
+                arguments += ['--ltx-model', str(resolved(Path(folder).expanduser()))]
         self.selection = dict(root=str(root), arguments=arguments)
         self.plan = None
         self.state = dict(status='running', action='plan', libraries=libraries)

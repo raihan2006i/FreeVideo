@@ -131,6 +131,8 @@ class HardRule(unittest.TestCase):
         'comfy_environment', 'comfy_metadata', 'comfy_progress', 'locking', 'monitoring', 'private_refs', 'processes',
         'prompt_vlm.receipt', 'sampling_progress', 'tiers', 'video_model', 'wan_bridge', 'wan_generate',
         'wan_geometry', 'wan_prompt', 'wan_capabilities',
+        # video_model reads setup's recorded mode from machine.json in the engine folder (system.install_root).
+        'system',
     }
     MODULES = ('wan_bridge.py', 'wan_generate.py', 'wan_worker.py', 'wan_geometry.py', 'wan_prompt.py',
                'wan_capabilities.py', 'wan_provision.py', 'video_model.py')

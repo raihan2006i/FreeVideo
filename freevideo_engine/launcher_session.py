@@ -140,6 +140,25 @@ class BrowserRefused(OSError):
 # Texts a function gave only in Chinese (no English to look the pair up by); Session.both notes them, tests read it.
 CHINESE_ONLY = set()
 
+def ltx_installation(machine):
+    """An installation set up for LTX-2.3 mode (bootstrap --only ltx records it in machine.json)."""
+    return isinstance(machine, dict) and machine.get('video_engine') == 'ltx23'
+
+
+def ltx_folder(folders):
+    """An LTX-2.3 Distilled (diffusers) folder in one of the reuse folders (it, LTX-2.3-Distilled-Diffusers in it, or
+    ltx23/LTX-2.3-Distilled-Diffusers in it), or None. setup checks every file's hash before using it."""
+    name = 'LTX-2.3-Distilled-Diffusers'
+    for folder in folders:
+        if not isinstance(folder, str) or not folder:
+            continue
+        base = Path(folder).expanduser()
+        for candidate in (base, base / name, base / 'ltx23' / name):
+            if (candidate / 'model_index.json').is_file() and (candidate / 'transformer').is_dir():
+                return str(candidate)
+    return None
+
+
 class Session:
     # A launcher started from an offline package (portable_launcher.PortableSession).
     bundled = False
@@ -487,7 +506,7 @@ class Session:
                                    '{system} 运行环境由安装器自动准备，请在下一步导入模型包。', dict(system=system)))
         if key == 'model_method' and value not in ('auto', 'manual', 'reuse'):
             raise ValueError('Unknown model download method')
-        if key == 'install_model' and value not in ('video', 'image'):
+        if key == 'install_model' and value not in ('video', 'image', 'ltx'):
             raise ValueError('Unknown model to install')
         if self.form[key] == value:
             return
@@ -727,13 +746,14 @@ class Session:
             value = json.loads((Path(engine) / 'machine.json').read_text(encoding='utf-8'))
         except (OSError, ValueError, TypeError):
             return False
-        return isinstance(value, dict) and value.get('ready') is True and value.get('video_model') is False
+        return (isinstance(value, dict) and value.get('ready') is True and value.get('video_model') is False
+                and not ltx_installation(value))
 
     def adding_video(self):
         """The model step of an installation with MiniMax H3 Image alone, now with MiniMax H3 Video chosen:
         "Check & continue" plans that installation even while its ComfyUI is open (setup stops it first)."""
         return (self.page == 'models' and self.form.get('install_model') == 'video'
-                and self.installed_machine().get('video_model') is False)
+                and self.installed_machine().get('video_model') is False and not ltx_installation(self.installed_machine()))
 
     def model_choice(self, form=None):
         """Whether this setup can install MiniMax H3 Image instead of the video model.
@@ -745,11 +765,18 @@ class Session:
         if sys.platform == 'darwin' or form.get('offline_runtime'):
             return False
         machine = self.installed_machine()
-        return not machine or machine.get('video_model') is False
+        return not machine or (machine.get('video_model') is False and not ltx_installation(machine))
 
     def image_only_choice(self, form=None):
         form = self.form if form is None else form
         return form.get('install_model') == 'image' and self.model_choice(form)
+
+    def ltx_choice(self, form=None):
+        """LTX-2.3 mode instead of MiniMax H3: chosen for a first installation, or the installation was set up so."""
+        form = self.form if form is None else form
+        if ltx_installation(self.installed_machine()):
+            return True
+        return form.get('install_model') == 'ltx' and self.model_choice(form)
 
     def setup_values(self, form=None, **extra):
         """Only the visible automatic-setup option can request every quality level."""
@@ -757,6 +784,15 @@ class Session:
         values = dict(form, token=self.token, **extra)
         if self.skipped_model_folders:
             values['skip_libraries'] = list(self.skipped_model_folders)
+        if self.ltx_choice(form):
+            # LTX-2.3 mode: the engine, LTX-2.3's own environment and weights; nothing of MiniMax H3's models. A reuse
+            # folder holding the LTX-2.3 Distilled folder is used where it is.
+            values.update(only='ltx', model_method='auto', offline_models=[], sampling_caches=False,
+                          image_model=False, prompt_model=False)
+            found = ltx_folder(form.get('model_dirs') or [])
+            if found:
+                values['ltx_model'] = found
+            return values
         if self.image_only_choice(form):
             # MiniMax H3 Image alone: an automatic download of the engine and the image model, nothing of the video model.
             values.update(only='image', model_method='auto', offline_models=[], sampling_caches=False,
@@ -857,7 +893,9 @@ class Session:
             # the editable setup form may currently describe another installation.
             self.remember(self.selected, persist=False)
             self.repair_request = dict(self.form, repair=True)
-            if self.installed_machine().get('video_model') is False:
+            if ltx_installation(self.installed_machine()):
+                self.repair_request['install_model'] = 'ltx'   # LTX-2.3 mode: repaired as it was set up
+            elif self.installed_machine().get('video_model') is False:
                 # Set up with MiniMax H3 Image alone: repair that, whatever the model step's form says now
                 # (it defaults to the video model, and "Add the video model" sets it to the video model).
                 self.repair_request['install_model'] = 'image'
@@ -874,7 +912,7 @@ class Session:
             if not self.can_repair():
                 return
             self.remember(self.selected, persist=False)
-            if self.installed_machine().get('video_model') is not False:
+            if self.installed_machine().get('video_model') is not False or ltx_installation(self.installed_machine()):
                 return
             self.form['install_model'] = 'video'
             self.repair_request = None
@@ -3220,7 +3258,8 @@ class Session:
             disk=disk, decimal_sizes=sys.platform == 'darwin', zh=self.chinese(), ui_language=self.ui_language(), **self.language_view(),
             form=dict(self.form),
             model_choice=self.model_choice(), image_only=self.image_only_choice(),
-            image_installed=self.installed_machine().get('video_model') is False,
+            image_installed=self.installed_machine().get('video_model') is False and not ltx_installation(self.installed_machine()),
+            ltx_only=self.ltx_choice(), ltx_installed=ltx_installation(self.installed_machine()),
             video_missing=self.page == 'launcher' and self.video_missing(), can_add_video=self.can_repair(),
             page=self.page, status=('review' if offline_review else self.importer.state['status'] if offline_progress
                                     else row.get('status', 'idle')), busy=busy, working=working,

@@ -90,12 +90,13 @@ def launcher_view(page, server, now=None):
 
 
 def video_model_installed(engine_root):
-    """False only for an installation set up with MiniMax H3 Image alone (machine.json says so)."""
+    """False only for an installation set up with MiniMax H3 Image alone (machine.json says so); one set up for an
+    open video model (video_engine, LTX-2.3) makes videos."""
     try:
         machine = json.loads((Path(engine_root) / 'machine.json').read_text(encoding='utf-8'))
     except (OSError, ValueError, TypeError):
         return True
-    return not (isinstance(machine, dict) and machine.get('video_model') is False)
+    return not (isinstance(machine, dict) and machine.get('video_model') is False and not machine.get('video_engine'))
 
 
 def request_add_video(server, now=None):

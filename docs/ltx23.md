@@ -225,8 +225,20 @@ loading time and how much memory a video needs.
 
 ## Setup
 
-LTX runs in its own Python environment, apart from FreeVideo's (the same one as Wan mode's works), and its
-weights are about 88 GB.
+**From the launcher (one click).** On the model step of a first installation, choose **LTX-2.3 Video**. Setup then
+installs FreeVideo, ComfyUI and the shared environment as usual, plus LTX-2.3's own environment (`envs/ltx`), and
+downloads LTX-2.3 Distilled at its pinned revision (`freevideo_engine/ltx_pack.json`, about 95 GB, every file
+hash-checked and resumable). No MiniMax H3 / VDN file is downloaded, and Qwen-Image is not fetched. A folder under
+"Reuse models" that holds `LTX-2.3-Distilled-Diffusers` is checked and used where it is. machine.json records
+`video_engine: ltx23`, so FreeVideo starts in LTX-2.3 mode without a start script (`FREEVIDEO_VIDEO_MODEL`, when set,
+still wins). From a terminal the same is:
+
+```
+setup.cmd --only ltx [--ltx-model <existing LTX-2.3-Distilled-Diffusers folder>]
+```
+
+**By hand.** LTX runs in its own Python environment, apart from FreeVideo's (the same one as Wan mode's works), and
+its weights are about 95 GB (88 GiB).
 
 1. **Python environment** (tested with Python 3.13; on Windows torch 2.13 with CUDA 13.0):
 
@@ -239,7 +251,7 @@ weights are about 88 GB.
 
    `bitsandbytes` is needed only for the 4-bit text encoder on a second card.
 
-2. **Weights.** `ltx_provision` downloads the model (with `--download`), checks it, optionally makes the 4-bit text
+2. **Weights.** `ltx_provision` downloads the model (with `--download`: the pinned revision, hash-checked), checks it, optionally makes the 4-bit text
    encoder now (`--encoder-copy`, otherwise it is made on first use), and writes `ltx_model` and `ltx_python` into
    the engine's `machine.json`:
 
@@ -302,7 +314,11 @@ New files hold the LTX engine; existing files only branch on the switch.
 - `ltx_capabilities.py`: the sizes, lengths and time estimates the page and the agent API show (a request with cards has
   text-to-video's; the models' loading time only while the worker is not kept), and the licence notice.
 - `ltx_devices.py`: which second card to use. `ltx_prompt.py`: FreeVideo's sectioned prompt as one description.
-- `ltx_provision.py`: download, the 4-bit text encoder copy, `machine.json`.
+- `ltx_provision.py`: download, the 4-bit text encoder copy, `machine.json`. `ltx_pack.py` / `ltx_pack.json`: the
+  pinned LTX-2.3 files and their hash-checked download. Setup's LTX-2.3 choice: `bootstrap.py` (`--only ltx`,
+  `ltx_plan`, `install_ltx`), `environments.py` (`ltx`), `constraints/[windows-]ltx.txt`, the launcher
+  (`launcher_session.py`, `launcher/Main.qml`, `comfy_setup.py`) and `video_model.installed` (machine.json
+  `video_engine`).
 - `ltx_lora.py`: which LoRAs fit (folder and header check) and applying them as hooks in the worker.
 - `ltx_cast.py`: a card's words in the prompt; `web/ltx_cards.js`: a card picture's "Use as first frame".
 - `ltx_card_frame.py`: the first frame klein draws for a video with cards (run as its own process).

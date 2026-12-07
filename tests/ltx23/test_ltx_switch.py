@@ -745,10 +745,13 @@ class NoH3Weights(unittest.TestCase):
                'ltx_geometry', 'ltx_prompt', 'monitoring', 'private_refs', 'processes', 'prompt_vlm.receipt',
                'sampling_progress', 'video_model', 'wan_capabilities', 'wan_generate', 'wan_prompt', 'wan_worker',
                # The card first frame: klein (its own checks are in Klein) and the vendored diffusers' folder name.
-               'ltx_card_frame', 'image_gen', 'image_gen.klein', 'paths'}
+               'ltx_card_frame', 'image_gen', 'image_gen.klein', 'paths',
+               # Setup's LTX-2.3 download (ltx_pack): the picture models' transfer and its plumbing, given only
+               # LTX's own catalog (ltx_pack.json; LtxSetup checks it names no H3 / VDN file).
+               'ltx_pack', 'network', 'disk_space', 'depth_reference', 'image_gen.image_pack'}
     MODULES = ('ltx_bridge.py', 'ltx_generate.py', 'ltx_geometry.py', 'ltx_capabilities.py', 'ltx_prompt.py',
                'ltx_worker.py', 'ltx_devices.py', 'ltx_resident.py', 'ltx_provision.py', 'ltx_lora.py', 'ltx_cast.py',
-               'ltx_card_frame.py')
+               'ltx_card_frame.py', 'ltx_pack.py')
 
     def test_card_frame_adds_only_diffusers(self):
         # ltx_card_frame takes only paths.vdn_root (a folder) and puts only <it>/diffusers/src on the path, not the
@@ -1555,3 +1558,67 @@ class Loras(unittest.TestCase):
         studio = (PACKAGE.parent / 'web' / 'studio.js').read_text(encoding='utf-8')
         self.assertEqual(studio.count('WAN && !LORAS'), 2)
         self.assertIn("(chip.id === 'lora' && !LORAS)", studio)
+
+
+class LtxSetup(unittest.TestCase):
+    """Setup's LTX-2.3 choice (bootstrap --only ltx): LTX's pinned weights and its own environment, no H3 / VDN file,
+    and the installation starts in LTX-2.3 mode by itself (machine.json video_engine)."""
+
+    def test_catalog_is_ltx_only(self):
+        from freevideo_engine import ltx_pack
+        spec = ltx_pack.catalog()
+        self.assertEqual(spec['repo'], 'diffusers/LTX-2.3-Distilled-Diffusers')
+        self.assertRegex(spec['revision'], '^[0-9a-f]{40}$')
+        text = (PACKAGE / 'ltx_pack.json').read_text(encoding='utf-8').lower()
+        for word in ('h3', 'vdn', 'minimax', 'qwen-image'):
+            self.assertNotIn(word, text)
+        for row in spec['files']:
+            self.assertRegex(row['sha256'], '^[0-9a-f]{64}$')
+            sources = ltx_pack.remote(spec, row)['sources']
+            self.assertEqual([s['id'] for s in sources], ['official', 'hf-mirror'])
+            self.assertTrue(all('/%s/resolve/%s/' % (spec['repo'], spec['revision']) in s['url'] for s in sources))
+        self.assertGreater(ltx_pack.total_bytes(spec), 90e9)
+
+    def test_folder_checked_once_and_strangers_set_aside(self):
+        import hashlib, tempfile
+        from freevideo_engine import ltx_pack
+        good, other = b'weights', b'something else'
+        spec = dict(format=1, repo='diffusers/LTX-2.3-Distilled-Diffusers', revision='0' * 40, files=[
+            dict(file='vae/a.safetensors', bytes=len(good), sha256=hashlib.sha256(good).hexdigest()),
+            dict(file='b.json', bytes=len(other), sha256=hashlib.sha256(b'x' * len(other)).hexdigest())])
+        with tempfile.TemporaryDirectory() as folder:
+            model = Path(folder) / 'ltx'
+            (model / 'vae').mkdir(parents=True)
+            (model / 'vae' / 'a.safetensors').write_bytes(good)
+            (model / 'b.json').write_bytes(other)
+            self.assertEqual(ltx_pack.status(model, spec)['unchecked'], ['vae/a.safetensors', 'b.json'])
+            with self.assertRaises(ltx_pack.PackError) as caught:
+                ltx_pack.install(model, spec=spec, engine_root=folder, download=False)
+            self.assertEqual((caught.exception.reason, caught.exception.details['files']), ('missing', ['b.json']))
+            found = ltx_pack.status(model, spec)
+            self.assertEqual((found['unchecked'], found['missing']), ([], ['b.json']))  # the good file is remembered
+            self.assertFalse((model / 'b.json').exists())                                # the stranger set aside
+            self.assertTrue(any(p.name.startswith('b.json') for p in model.iterdir()))
+
+    def test_plan_and_recorded_mode(self):
+        import argparse, json, tempfile
+        from freevideo_engine import bootstrap
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            errors = []
+            plan = bootstrap.ltx_plan(argparse.Namespace(ltx_model=None), root, root / 'models' / 'vdn', {}, errors)
+            self.assertEqual(Path(plan['model']), root / 'models' / 'ltx23' / 'LTX-2.3-Distilled-Diffusers')
+            self.assertEqual(plan['download_bytes'], plan['total_bytes'])
+            self.assertFalse(plan['existing'])
+            named = bootstrap.ltx_plan(argparse.Namespace(ltx_model=root / 'mine'), root, root, {}, errors)
+            self.assertTrue(named['existing'])
+            self.assertEqual(errors, [])
+            bootstrap.ltx_plan(argparse.Namespace(ltx_model=None), root, root, {}, errors, mac_target=True)
+            self.assertIn('NVIDIA', errors[0])
+            self.assertIsNone(video_model.installed(root))
+            (root / 'machine.json').write_text(json.dumps(dict(video_model=False, video_engine='ltx23')), encoding='utf-8')
+            self.assertEqual(video_model.installed(root), 'ltx23')
+            (root / 'machine.json').write_text(json.dumps(dict(video_engine='h3')), encoding='utf-8')
+            self.assertIsNone(video_model.installed(root))   # only an open model is ever taken from the file
+        source = (PACKAGE / 'bootstrap.py').read_text(encoding='utf-8')
+        self.assertIn("getattr(args, 'only', 'all') != 'ltx'", source)  # no Qwen-Image download after an LTX setup

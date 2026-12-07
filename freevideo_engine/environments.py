@@ -9,7 +9,13 @@ ENVIRONMENTS = {
     'unified': {'cuda': 'cu130', 'torch': ['torch==2.13.0', 'torchvision==0.28.0', 'torchaudio==2.11.0']},
     'engine': {'cuda': 'cu129', 'torch': ['torch==2.13.0', 'torchvision==0.28.0']},
     'encoder': {'cuda': 'cu130', 'torch': ['torch==2.14.0', 'torchvision==0.29.0', 'torchaudio==2.11.0']},
+    # LTX-2.3 mode's own environment (setup's LTX-2.3 choice): the unified torch build, newer diffusers.
+    'ltx': {'cuda': 'cu130', 'torch': ['torch==2.13.0', 'torchvision==0.28.0']},
 }
+# What the LTX environment installs beside torch (pinned by constraints/[windows-]ltx.txt). The worker reads
+# FreeVideo's own code from the source folder (PYTHONPATH), so FreeVideo itself is not installed there.
+LTX_PACKAGES = ('diffusers', 'transformers', 'accelerate', 'safetensors', 'huggingface_hub', 'sentencepiece',
+                'pillow', 'av', 'imageio', 'imageio-ffmpeg', 'psutil', 'numpy', 'bitsandbytes')
 # Native Windows on Arm: one environment, the CUDA 13.4 torch family NVIDIA publishes for win_arm64
 # (freevideo_engine/windows_arm64.json), pinned by constraints/windows-arm64.txt.
 WINDOWS_ARM64_ENVIRONMENTS = {

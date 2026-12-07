@@ -1,13 +1,14 @@
 """Which video model FreeVideo runs: MiniMax H3 (the default), Wan 2.2 or LTX-2.3.
 
-One switch, ``FREEVIDEO_VIDEO_MODEL``. Unset, empty or ``h3`` keeps every H3 path exactly
-as it was; ``wan22`` sends generation to the Wan 2.2 TI2V-5B engine (wan_bridge / wan_worker)
+One switch, ``FREEVIDEO_VIDEO_MODEL`` (or, when it is unset, the open model setup recorded in machine.json as
+``video_engine``). Unset, empty or ``h3`` keeps every H3 path exactly as it was; ``wan22`` sends generation to the Wan 2.2 TI2V-5B engine (wan_bridge / wan_worker)
 and ``ltx23`` to the LTX-2.3 engine (ltx_bridge / ltx_worker). Both are "open model" modes:
 the same H3-only features are off, and every H3 / VDN weight stays unread. Imported by the few
 seams that branch, so it must stay free of heavy imports.
 """
 import importlib
 import os
+from pathlib import Path
 
 ENV = 'FREEVIDEO_VIDEO_MODEL'
 H3, WAN22, LTX23 = 'h3', 'wan22', 'ltx23'
@@ -25,8 +26,33 @@ NONCOMMERCIAL_MESSAGE = ('%s is licensed for non-commercial use only, so it is o
                          'Set FREEVIDEO_ALLOW_NONCOMMERCIAL=1 to use it for non-commercial work.')
 
 
+# Setup's LTX-2.3 choice (bootstrap --only ltx) records the mode in machine.json, so an installation made for it
+# starts in it without a start script. FREEVIDEO_VIDEO_MODEL, when set, still wins.
+INSTALLED_KEY = 'video_engine'
+_installed_choice = []
+
+
+def installed(root=None):
+    """The open model this installation was set up for (machine.json video_engine), or None."""
+    import json
+    try:
+        if root is None:
+            from .system import install_root
+            root = install_root()
+        value = json.loads((Path(root) / 'machine.json').read_text(encoding='utf-8')).get(INSTALLED_KEY)
+    except Exception:  # noqa: BLE001 - no installation or an unreadable one: no recorded choice
+        return None
+    return value if value in OPEN_MODELS else None
+
+
 def selected(environ=None):
-    environ = os.environ if environ is None else environ
+    if environ is None:
+        environ = os.environ
+        if not environ.get(ENV):
+            if not _installed_choice:
+                _installed_choice.append(installed())
+            if _installed_choice[0]:
+                os.environ[ENV] = _installed_choice[0]   # the workers and ComfyUI it starts inherit it
     value = (environ.get(ENV) or H3).strip().lower()
     if value not in MODELS:
         raise ValueError('%s must be one of %s, not %r.' % (ENV, ', '.join(MODELS), value))

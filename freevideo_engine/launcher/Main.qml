@@ -53,7 +53,7 @@ ApplicationWindow {
     readonly property bool usingRuntime: manualEnvironment && s.offline.runtime
     readonly property bool needsRuntime: s.page === "comfy" && manualEnvironment && !s.offline.runtime
     // An imported environment can take its models from packages or download them.
-    readonly property bool offlineSelected: s.form.model_method === "manual" && !s.image_only
+    readonly property bool offlineSelected: s.form.model_method === "manual" && !s.image_only && !s.ltx_only
     readonly property bool needsPackages: s.page === "models" && offlineSelected && s.offline.models === 0 && s.form.model_dirs.length === 0
     readonly property int step: s.page === "comfy" ? 0 : s.page === "models" ? 1 : 2
     property string previousPage: ""
@@ -840,7 +840,7 @@ ApplicationWindow {
                             objectName: "installVideoModel"; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 1; Layout.fillHeight: true
                             text: "MiniMax H3\u00a0Video"
                             detail: checked ? t("Makes videos.", "生成视频。") : t("Makes videos. Can be added later in the app.", "生成视频。以后可在应用内添加。")
-                            checked: !s.image_only; enabled: !s.busy
+                            checked: !s.image_only && !s.ltx_only; enabled: !s.busy
                             onClicked: backend.edit("install_model", "video")
                         }
                         FChoice {
@@ -849,6 +849,14 @@ ApplicationWindow {
                             detail: s.image_installed ? t("Installed.", "已安装。") : checked ? t("Makes images.", "生成图片。") : t("Makes images. Can be added later in the app.", "生成图片。以后可在应用内添加。")
                             checked: !!s.image_only; enabled: !s.busy
                             onClicked: backend.edit("install_model", "image")
+                        }
+                        // LTX-2.3 mode instead of MiniMax H3 (open model; no MiniMax file is downloaded).
+                        FChoice {
+                            objectName: "installLtxModel"; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 1; Layout.fillHeight: true
+                            text: "LTX-2.3 Video"
+                            detail: t("Open model: videos with sound, no MiniMax files. About 95 GB.", "开放模型：带声音的视频，不下载 MiniMax 文件。约 95 GB。")
+                            checked: !!s.ltx_only; enabled: !s.busy
+                            onClicked: backend.edit("install_model", "ltx")
                         }
                     }
                     FCard {
@@ -896,10 +904,10 @@ ApplicationWindow {
                         FText { objectName: "runtimeReadyOnModels"; text: t("✓ Environment ready · now the models", "✓ 运行环境已就绪 · 接下来准备模型"); color: theme.success; Layout.fillWidth: true }
                         FButton { text: t("Change", "更改"); flat: true; enabled: !s.busy; onClicked: backend.action("back", false) }
                     }
-                    FText { visible: !s.image_only; text: usingRuntime ? t("Where should the models come from?", "选择模型来源") : t("How would you like to get the rest?", "选择下载方式"); font.pixelSize: theme.strong; font.weight: Font.DemiBold; Layout.fillWidth: true; Layout.topMargin: 6 }
+                    FText { visible: !s.image_only && !s.ltx_only; text: usingRuntime ? t("Where should the models come from?", "选择模型来源") : t("How would you like to get the rest?", "选择下载方式"); font.pixelSize: theme.strong; font.weight: Font.DemiBold; Layout.fillWidth: true; Layout.topMargin: 6 }
                     RowLayout {
                         // MiniMax H3 Image downloads by itself; the offline packages hold the video model.
-                        objectName: "modelMethodChoice"; visible: !s.image_only
+                        objectName: "modelMethodChoice"; visible: !s.image_only && !s.ltx_only
                         Layout.fillWidth: true; spacing: 12
                         FChoice {
                             objectName: "automaticMethod"; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 1; Layout.fillHeight: true
@@ -974,7 +982,7 @@ ApplicationWindow {
                     }
                     FCard {
                         objectName: "aheadCard"
-                        visible: !manualEnvironment && !offlineSelected && !s.image_only; Layout.fillWidth: true; padding: 16; spacing: 12
+                        visible: !manualEnvironment && !offlineSelected && !s.image_only && !s.ltx_only; Layout.fillWidth: true; padding: 16; spacing: 12
                         FText { text: t("Download ahead", "提前下载"); font.weight: Font.DemiBold; Layout.fillWidth: true }
                         RowLayout {
                             Layout.fillWidth: true; spacing: 14
