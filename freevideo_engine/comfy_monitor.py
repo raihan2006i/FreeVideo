@@ -12,40 +12,98 @@ import time
 from .monitoring import Memory, Utilization, nvml_device
 
 
+def used_cards(environ=None, devices=None, pool=None):
+    """[(device, role)]: the cards FreeVideo works on, the main one first. device is a UUID for nvml_device, or None
+    for the card CUDA_VISIBLE_DEVICES names first.
+
+    NVML counts cards in bus order and ignores CUDA_VISIBLE_DEVICES, so card 0 is not necessarily FreeVideo's: the
+    main card is the first one CUDA shows this process. The multi-GPU queue's cards are all main ('queue'); in
+    LTX-2.3 mode a second card that holds part of the video model and the text encoder is 'second'."""
+    from . import gpu_pool
+    environ = os.environ if environ is None else environ
+    if pool:
+        return [(uuid, 'queue') for uuid in pool]
+    try:
+        devices = gpu_pool.enumerate_devices(environ) if devices is None else devices
+        shown = gpu_pool.visible_devices(devices, environ.get('CUDA_VISIBLE_DEVICES'),
+                                         environ.get('CUDA_DEVICE_ORDER')) if devices else None
+    except Exception:  # noqa: BLE001 -- the card CUDA names still reads
+        shown = None
+    if shown is None:
+        main = None
+    elif shown:
+        main = shown[0].uuid
+    else:
+        return []
+    rows = [(main, 'main')]
+    try:
+        from .video_model import ltx_mode
+        if main and ltx_mode():
+            from .ltx_devices import second_gpu
+            second = second_gpu(main, environ, devices)
+            if second is not None:
+                rows.append((second.uuid, 'second'))
+    except Exception:  # noqa: BLE001 -- the main card still reads
+        logging.getLogger(__name__).debug('No second card for the monitor', exc_info=True)
+    return rows
+
+
 class Reader:
-    """One open NVML handle, read on demand; a machine without NVML answers with no GPU rows."""
-    def __init__(self, open_device=nvml_device):
-        self.open_device, self.lock, self.state, self.failed = open_device, threading.Lock(), None, False
+    """Open NVML handles for the cards FreeVideo uses (used_cards), read on demand; a machine without NVML answers
+    with no GPU rows. The main card's figures are the answer's own fields; with more than one card, 'cards' lists
+    every card's, each with its role."""
+    def __init__(self, open_device=nvml_device, cards=used_cards):
+        self.open_device, self.cards = open_device, cards
+        self.lock, self.state, self.failed = threading.Lock(), None, False
 
     def _open(self):
         if self.state is None and not self.failed:
             try:
-                lib, handle, _ = self.open_device(0)
+                found = self.cards() or [(None, 'main')]
+            except Exception:  # noqa: BLE001 -- fall back to the card CUDA names
+                found = [(None, 'main')]
+            state = []
+            for device, role in found:
+                try:
+                    lib, handle, _ = self.open_device(device)
+                except (OSError, RuntimeError, ValueError, AttributeError):
+                    if not state:  # the main card cannot be read: no GPU rows at all
+                        break
+                    continue
                 name = ctypes.create_string_buffer(96)
                 label = name.value.decode('utf-8', 'replace') if lib.nvmlDeviceGetName(handle, name, 96) == 0 else ''
-                self.state = (lib, handle, label)
-            except (OSError, RuntimeError, ValueError, AttributeError):
+                state.append((lib, handle, label, role))
+            if state:
+                self.state = state
+            else:
                 self.failed = True
         return self.state
+
+    @staticmethod
+    def _card(lib, handle, label):
+        result = {}
+        if label:
+            result['name'] = label
+        memory = Memory()
+        if lib.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(memory)) == 0 and memory.total and memory.used <= memory.total:
+            result['memory_used'], result['memory_total'] = int(memory.used), int(memory.total)
+        load = Utilization()
+        if lib.nvmlDeviceGetUtilizationRates(handle, ctypes.byref(load)) == 0 and load.gpu <= 100:
+            result['utilization'] = int(load.gpu)
+        degrees = ctypes.c_uint()
+        if lib.nvmlDeviceGetTemperature(handle, 0, ctypes.byref(degrees)) == 0 and 0 < degrees.value < 150:
+            result['temperature'] = int(degrees.value)
+        return result
 
     def read(self):
         with self.lock:
             state = self._open()
-            if state is None:
+            if not state:
                 return {}
-            lib, handle, label = state
-            result = {}
-            if label:
-                result['name'] = label
-            memory = Memory()
-            if lib.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(memory)) == 0 and memory.total and memory.used <= memory.total:
-                result['memory_used'], result['memory_total'] = int(memory.used), int(memory.total)
-            load = Utilization()
-            if lib.nvmlDeviceGetUtilizationRates(handle, ctypes.byref(load)) == 0 and load.gpu <= 100:
-                result['utilization'] = int(load.gpu)
-            degrees = ctypes.c_uint()
-            if lib.nvmlDeviceGetTemperature(handle, 0, ctypes.byref(degrees)) == 0 and 0 < degrees.value < 150:
-                result['temperature'] = int(degrees.value)
+            rows = [dict(self._card(lib, handle, label), role=role) for lib, handle, label, role in state]
+            result = {key: value for key, value in rows[0].items() if key != 'role'}
+            if len(rows) > 1:
+                result['cards'] = rows
             return result
 
 
@@ -145,7 +203,12 @@ def register():
     server = PromptServer.instance
     if server is None or getattr(server, '_freevideo_monitor', None) is not None:
         return
-    reader, gate = Reader(), Gate()
+    def cards():
+        # The multi-GPU queue (comfy_pool.register_pool) has started by the first read: its cards, else the used ones.
+        pool = getattr(server, '_freevideo_pool', None)
+        return used_cards(pool=[device.uuid for device in getattr(pool, 'devices', None) or ()])
+
+    reader, gate = Reader(cards=cards), Gate()
     server._freevideo_monitor = gate
     install_gate(server.prompt_queue, gate)
     root = folder_paths.base_path

@@ -5,6 +5,7 @@ Run from the repository root, with FreeVideo's own Python (no GPU, model or netw
     python -B -m unittest discover -s tests/ltx23
 """
 import ast
+import json
 import os
 from pathlib import Path
 import unittest
@@ -748,7 +749,9 @@ class NoH3Weights(unittest.TestCase):
                'ltx_card_frame', 'image_gen', 'image_gen.klein', 'paths',
                # Setup's LTX-2.3 download (ltx_pack): the picture models' transfer and its plumbing, given only
                # LTX's own catalog (ltx_pack.json; LtxSetup checks it names no H3 / VDN file).
-               'ltx_pack', 'network', 'disk_space', 'depth_reference', 'image_gen.image_pack'}
+               'ltx_pack', 'network', 'disk_space', 'depth_reference', 'image_gen.image_pack',
+               # The installation folder, where ltx_devices keeps the second card chosen in Settings (standard library only).
+               'system'}
     MODULES = ('ltx_bridge.py', 'ltx_generate.py', 'ltx_geometry.py', 'ltx_capabilities.py', 'ltx_prompt.py',
                'ltx_worker.py', 'ltx_devices.py', 'ltx_resident.py', 'ltx_provision.py', 'ltx_lora.py', 'ltx_cast.py',
                'ltx_card_frame.py', 'ltx_pack.py')
@@ -1882,3 +1885,108 @@ class LtxEnhanceRules(unittest.TestCase):
     def test_emphasis_marks_removed(self):
         from freevideo_engine.prompt_vlm.ltx_rules import clean
         self.assertEqual(clean('A mango falls with a soft *thud* and a __splash__.'), 'A mango falls with a soft thud and a splash.')
+
+
+class MonitorCards(unittest.TestCase):
+    """The Run status panel reads the cards FreeVideo works on, not NVML's card 0."""
+    BIG, SMALL = 'GPU-bbbbbbbb-0000-0000-0000-000000000001', 'GPU-aaaaaaaa-0000-0000-0000-000000000000'
+
+    def devices(self):
+        from freevideo_engine.gpu_pool import Device
+        return [Device(0, self.SMALL, 'Small card', 8 * 2**30, (8, 6)), Device(1, self.BIG, 'Big card', 12 * 2**30, (8, 6))]
+
+    def environ(self, model):
+        return {'CUDA_VISIBLE_DEVICES': self.BIG, 'FREEVIDEO_OWN_VISIBLE_DEVICES': self.BIG,
+                'CUDA_DEVICE_ORDER': 'PCI_BUS_ID', 'FREEVIDEO_VIDEO_MODEL': model}
+
+    def test_main_card_is_the_pinned_one(self):
+        from freevideo_engine.comfy_monitor import used_cards
+        environ = self.environ('h3')
+        with mock.patch.dict(os.environ, environ):
+            self.assertEqual(used_cards(environ, self.devices()), [(self.BIG, 'main')])
+
+    def test_ltx_adds_the_second_card(self):
+        from freevideo_engine.comfy_monitor import used_cards
+        environ = self.environ('ltx23')
+        with mock.patch.dict(os.environ, environ):
+            self.assertEqual(used_cards(environ, self.devices()), [(self.BIG, 'main'), (self.SMALL, 'second')])
+
+    def test_queue_cards(self):
+        from freevideo_engine.comfy_monitor import used_cards
+        self.assertEqual(used_cards({}, [], pool=['GPU-1', 'GPU-2']), [('GPU-1', 'queue'), ('GPU-2', 'queue')])
+
+    def test_reader_lists_cards_and_keeps_main_fields(self):
+        from freevideo_engine.comfy_monitor import Reader
+        opened = []
+
+        class Lib:
+            def nvmlDeviceGetName(self, handle, buffer, size):
+                buffer.value = handle.encode()
+                return 0
+
+            def nvmlDeviceGetMemoryInfo(self, handle, memory):
+                return 1
+
+            def nvmlDeviceGetUtilizationRates(self, handle, load):
+                return 1
+
+            def nvmlDeviceGetTemperature(self, handle, sensor, degrees):
+                return 1
+
+        def open_device(device):
+            opened.append(device)
+            if device == 'broken':
+                raise RuntimeError('no')
+            return Lib(), device, device
+
+        result = Reader(open_device, lambda: [('main-card', 'main'), ('broken', 'second'), ('helper', 'second')]).read()
+        self.assertEqual(opened, ['main-card', 'broken', 'helper'])
+        self.assertEqual(result['name'], 'main-card')
+        self.assertEqual([(row['name'], row['role']) for row in result['cards']], [('main-card', 'main'), ('helper', 'second')])
+        self.assertNotIn('cards', Reader(open_device, lambda: [('main-card', 'main')]).read())
+
+
+class SecondCardChoice(unittest.TestCase):
+    """Settings > Models: the second card is chosen on the page, even one the user's CUDA_VISIBLE_DEVICES hides."""
+    BIG, SMALL, OLD = MonitorCards.BIG, MonitorCards.SMALL, 'GPU-cccccccc-0000-0000-0000-000000000002'
+
+    def setUp(self):
+        import tempfile
+        from freevideo_engine.gpu_pool import Device, pin_visible_device
+        self.home = tempfile.TemporaryDirectory()
+        self.devices = [Device(0, self.SMALL, 'Small card', 8 * 2**30, (8, 6)),
+                        Device(1, self.BIG, 'Big card', 12 * 2**30, (8, 6)),
+                        Device(2, self.OLD, 'Old card', 4 * 2**30, (7, 5))]
+        # As the installed launcher runs it: the user's own value (the big card only) kept beside FreeVideo's pin.
+        self.environ = {'CUDA_VISIBLE_DEVICES': self.BIG, 'FREEVIDEO_HOME': self.home.name}
+        pin_visible_device(self.environ, self.BIG)
+
+    def tearDown(self):
+        self.home.cleanup()
+
+    def test_automatic_respects_the_users_setting(self):
+        from freevideo_engine import ltx_devices
+        self.assertIsNone(ltx_devices.second_gpu(self.BIG, self.environ, self.devices))
+        value = ltx_devices.settings(self.environ, self.devices)
+        self.assertEqual((value['main']['index'], value['choice'], value['auto'], value['active']), (1, 'auto', None, None))
+        self.assertEqual([(c['index'], c['unusable']) for c in value['cards']], [(0, ''), (2, 'memory')])
+        self.assertNotIn('GPU-', json.dumps(value))  # the page never sees a UUID
+
+    def test_chosen_card_is_used_and_saved_by_uuid(self):
+        from freevideo_engine import ltx_devices
+        ltx_devices.choose(0, self.environ, self.devices)
+        self.assertEqual(json.loads((Path(self.home.name) / 'ltx-settings.json').read_text())['second_gpu'], self.SMALL)
+        self.assertEqual(ltx_devices.second_gpu(self.BIG, self.environ, self.devices).uuid, self.SMALL)
+        self.assertEqual(ltx_devices.settings(self.environ, self.devices)['choice'], 0)
+        ltx_devices.choose('off', self.environ, self.devices)
+        self.assertIsNone(ltx_devices.second_gpu(self.BIG, self.environ, self.devices))
+
+    def test_variable_wins_and_bad_choices_refused(self):
+        from freevideo_engine import ltx_devices
+        ltx_devices.choose(0, self.environ, self.devices)
+        environ = dict(self.environ, FREEVIDEO_LTX_SECOND_GPU='off')
+        self.assertIsNone(ltx_devices.second_gpu(self.BIG, environ, self.devices))
+        self.assertTrue(ltx_devices.settings(environ, self.devices)['variable'])
+        for bad in (1, 2, 9, '0', True, 'GPU-x' * 30):
+            with self.assertRaises(ValueError):
+                ltx_devices.choose(bad, self.environ, self.devices)

@@ -9,8 +9,14 @@ card (gpu_pool.pool_allowed); a second card helps the one video instead.
 
 FREEVIDEO_LTX_SECOND_GPU: auto (the default: the largest other card with 6 GB or more, Ampere or newer, of those the
 user's CUDA_VISIBLE_DEVICES and FREEVIDEO_GPU_ALLOW allow), off, or a card's nvidia-smi index or UUID.
+
+Without that variable the choice made in Settings > Models (saved in the installation's ltx-settings.json) applies. A
+card named there, or by the variable, is used even when the user's CUDA_VISIBLE_DEVICES leaves it out: people often set
+that variable to choose FreeVideo's main card, not to keep FreeVideo off the others.
 """
+import json
 import os
+from pathlib import Path
 
 from . import gpu_pool
 
@@ -25,7 +31,7 @@ def second_gpu(main, environ=None, devices=None):
     ``environ`` is the ComfyUI process's own (os.environ): under FreeVideo's launcher its CUDA_VISIBLE_DEVICES is
     FreeVideo's pin and the user's own value is kept beside it (gpu_pool.requested_visibility)."""
     environ = os.environ if environ is None else environ
-    setting = (environ.get(SETTING) or 'auto').strip().lower()
+    setting = (environ.get(SETTING) or saved_choice(environ) or 'auto').strip().lower()
     if setting in gpu_pool.OFF or not main or not main.upper().startswith('GPU-') or ',' in main:
         return None
     devices = gpu_pool.enumerate_devices(environ) if devices is None else devices
@@ -38,3 +44,96 @@ def second_gpu(main, environ=None, devices=None):
     fit = [d for d in others if d in shown and d.capability >= MIN_CAPABILITY and d.total_bytes >= MIN_BYTES
            and (not allowed or str(d.index) in allowed or d.uuid in allowed)]
     return max(fit, key=lambda d: (d.total_bytes, -d.index), default=None)
+
+
+SAVED = 'ltx-settings.json'
+KEY = 'second_gpu'
+
+
+def _saved_path(environ=None):
+    environ = os.environ if environ is None else environ
+    if environ.get('FREEVIDEO_HOME'):
+        return Path(environ['FREEVIDEO_HOME']).expanduser() / SAVED
+    from .system import install_root
+    return Path(install_root()) / SAVED
+
+
+def saved_choice(environ=None):
+    """The Settings choice: 'auto', 'off' or a card's UUID; None when nothing was saved or the file cannot be read."""
+    try:
+        value = json.loads(_saved_path(environ).read_text(encoding='utf-8')).get(KEY)
+    except Exception:  # noqa: BLE001 -- no saved choice
+        return None
+    if value in ('auto', 'off') or (isinstance(value, str) and value.upper().startswith('GPU-') and len(value) < 80):
+        return value
+    return None
+
+
+def save_choice(value, environ=None):
+    """Save 'auto', 'off' or a card's UUID (the other settings in the file are kept)."""
+    if not (value in ('auto', 'off') or (isinstance(value, str) and value.upper().startswith('GPU-') and len(value) < 80)):
+        raise ValueError('Invalid second card')
+    path = _saved_path(environ)
+    try:
+        current = json.loads(path.read_text(encoding='utf-8'))
+        current = current if isinstance(current, dict) else {}
+    except Exception:  # noqa: BLE001 -- a new or unreadable file starts afresh
+        current = {}
+    current[KEY] = value
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staged = path.with_name(path.name + '.tmp')
+    staged.write_text(json.dumps(current, indent=2), encoding='utf-8')
+    os.replace(staged, path)
+
+
+def usable(device):
+    """'' when the card can hold part of LTX-2.3, else why not ('memory' or 'old')."""
+    if device.total_bytes < MIN_BYTES:
+        return 'memory'
+    if device.capability < MIN_CAPABILITY:
+        return 'old'
+    return ''
+
+
+def main_card(environ=None, devices=None):
+    """The installation's card (the first CUDA_VISIBLE_DEVICES shows this process), or None."""
+    environ = os.environ if environ is None else environ
+    devices = gpu_pool.enumerate_devices(environ) if devices is None else devices
+    shown = gpu_pool.visible_devices(devices, environ.get('CUDA_VISIBLE_DEVICES'), environ.get('CUDA_DEVICE_ORDER'))
+    return shown[0] if shown else None
+
+
+def settings(environ=None, devices=None):
+    """What Settings > Models shows: the main card, every other card (by nvidia-smi index, never by UUID, since the
+    page can be opened from the LAN), the saved choice, what Automatic picks and whether the variable overrides it."""
+    environ = os.environ if environ is None else environ
+    devices = gpu_pool.enumerate_devices(environ) if devices is None else devices
+    main = main_card(environ, devices)
+    saved = saved_choice(environ) or 'auto'
+    if main is None:
+        return dict(main=None, cards=[], choice='auto', auto=None, active=None, variable=bool(environ.get(SETTING)))
+    others = [d for d in devices if d.uuid.lower() != main.uuid.lower()]
+    automatic = second_gpu(main.uuid, {**environ, SETTING: 'auto'}, devices)
+    active = second_gpu(main.uuid, environ, devices)
+    chosen = next((d for d in others if d.uuid.lower() == saved.lower()), None)
+    return dict(
+        main=dict(index=main.index, name=main.name, total_bytes=main.total_bytes),
+        cards=[dict(index=d.index, name=d.name, total_bytes=d.total_bytes, unusable=usable(d)) for d in others],
+        choice=saved if saved in ('auto', 'off') else (chosen.index if chosen else 'auto'),
+        auto=automatic.index if automatic else None, active=active.index if active else None,
+        variable=bool(environ.get(SETTING)))
+
+
+def choose(value, environ=None, devices=None):
+    """Save the page's choice: 'auto', 'off' or another card's nvidia-smi index (saved as its UUID)."""
+    environ = os.environ if environ is None else environ
+    if value in ('auto', 'off'):
+        save_choice(value, environ)
+        return
+    devices = gpu_pool.enumerate_devices(environ) if devices is None else devices
+    main = main_card(environ, devices)
+    card = next((d for d in devices if isinstance(value, int) and not isinstance(value, bool) and d.index == value
+                 and (main is None or d.uuid != main.uuid)), None)
+    if card is None or usable(card):
+        raise ValueError('That card cannot be the second card')
+    save_choice(card.uuid, environ)

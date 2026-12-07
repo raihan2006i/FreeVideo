@@ -281,3 +281,26 @@ def register():
         else:
             installer.start()
         return reply(await asyncio.to_thread(installer.status))
+
+    @server.routes.get('/freevideo/ltx-second-gpu')
+    async def ltx_second_gpu(request):
+        """Settings > Models: the second card LTX-2.3 may use (ltx_devices.settings)."""
+        if current() != 'ltx23':
+            return reply({'reason': 'not_ltx'}, 404)
+        from .ltx_devices import settings
+        return reply(await asyncio.to_thread(settings))
+
+    @server.routes.post('/freevideo/ltx-second-gpu')
+    async def ltx_second_gpu_choose(request):
+        """{choice: 'auto' | 'off' | an nvidia-smi index}; the next video uses it (the kept worker restarts for it)."""
+        if current() != 'ltx23':
+            return reply({'reason': 'not_ltx'}, 404)
+        from .ltx_devices import choose, settings
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or set(body) != {'choice'}:
+                raise ValueError('Invalid request')
+            await asyncio.to_thread(choose, body['choice'])
+        except (ValueError, TypeError, OSError):
+            return reply({'reason': 'failed'}, 400)
+        return reply(await asyncio.to_thread(settings))

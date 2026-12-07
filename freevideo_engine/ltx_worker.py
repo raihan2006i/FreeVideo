@@ -231,7 +231,7 @@ def load_kept_encoder(request, torch, metrics):
         return KEPT['encoder']
     from diffusers import LTX2Pipeline
     cache = ensure_encoder_cache(request, metrics)
-    emit('model_load_phase', phase='Loading text encoder', stage='text_encoder')
+    emit('model_load_phase', phase='Encoding prompt', stage='text_encoder')  # page: "Processing the prompt"
     started = time.perf_counter()
     text = LTX2Pipeline.from_pretrained(request['model'], transformer=None, connectors=None, vae=None,
                                         audio_vae=None, vocoder=None, text_encoder=None, torch_dtype=torch.bfloat16)
@@ -293,7 +293,7 @@ def encode_here(request, out):
     from diffusers.hooks import apply_group_offloading
     device = torch.device('cuda')
     timings = {}
-    emit('model_load_phase', phase='Loading text encoder', stage='text_encoder')
+    emit('model_load_phase', phase='Encoding prompt', stage='text_encoder')  # page: "Processing the prompt"
     started = time.perf_counter()
     text = LTX2Pipeline.from_pretrained(request['model'], transformer=None, connectors=None, vae=None, audio_vae=None,
                                         vocoder=None, torch_dtype=torch.bfloat16)

@@ -426,7 +426,7 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
             from .ltx_cast import NOTE
             state['cards'] = dict(keys['cards'], note=NOTE if 'seconds' not in (state.get('card_frame') or {}) else
                                   "LTX-2.3 started from a first frame FLUX.2 [klein] drew from the cards' pictures.")
-            logging.info('[FreeVideo] %s', NOTE)
+            logging.info('[FreeVideo] %s', state['cards']['note'])
         if keys.get('loras'):
             state['loras'] = [dict(name=Path(row['path']).name, strength=row['strength']) for row in keys['loras']]
         save(run / 'comfy-request.json', state)

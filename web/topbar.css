@@ -202,6 +202,8 @@ html body .fv-topbar.fv-topbar.fv-topbar[data-fv-fit="3"] .fv-tb-cap.is-warn.has
 /* The graphics card on its own second line, in full (it wraps rather than being cut). */
 .fv-tb-act-card{font-size:var(--fv-fs-1);line-height:16px;color:var(--fv-fg3);white-space:normal;overflow-wrap:anywhere}
 .fv-tb-act-card[hidden]{display:none}
+/* One heading per graphics card when FreeVideo uses several (Run status, This computer). */
+.fv-tb-gpu{margin:10px 0 0;padding:0 var(--fv-sp-8)}
 .fv-tb-pop .fv-tb-act-x{display:grid;place-items:center;flex:none;width:var(--fv-ctl);height:var(--fv-ctl);margin:0;padding:0;border:0;border-radius:var(--fv-rad-ctl);background:transparent;color:var(--fv-fg2);cursor:pointer}
 .fv-tb-pop .fv-tb-act-x::before{content:"";width:16px;height:16px;background:currentColor;-webkit-mask:var(--fv-tb-icon) center/16px 16px no-repeat;mask:var(--fv-tb-icon) center/16px 16px no-repeat}
 .fv-tb-pop .fv-tb-act-x:hover{background:var(--fv-ctl-hover);color:var(--fv-fg)}

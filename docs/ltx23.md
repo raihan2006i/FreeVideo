@@ -211,11 +211,12 @@ loading time and how much memory a video needs.
 - **A second card** (6 GB or more, Ampere or newer) holds the text encoder in 4-bit (Gemma 3 12B, nf4 via
   bitsandbytes), which is what lets the models stay loaded on 40 GB of RAM. Without a second card, the text encoder
   runs in its own short-lived process before each video, and a second card can instead hold the last transformer
-  blocks. `FREEVIDEO_LTX_SECOND_GPU`: `auto` (default), `off`, or a card's index (as `nvidia-smi` lists it) or
-  UUID.
-  `auto` uses only cards your own `CUDA_VISIBLE_DEVICES` shows. If you set it to one card (for example, to make
-  FreeVideo use your bigger card), `auto` finds no second card. Either name the second card in
-  `FREEVIDEO_LTX_SECOND_GPU` (a named card is used even when `CUDA_VISIBLE_DEVICES` hides it), or clear
+  blocks. Choose it in **Settings › Models › Second graphics card**: Automatic, a card, or Off (saved in the
+  installation's `ltx-settings.json`; it applies from the next video). The variable `FREEVIDEO_LTX_SECOND_GPU`,
+  when set, wins over that choice: `auto`, `off`, or a card's index (as `nvidia-smi` lists it) or UUID.
+  Automatic uses only cards your own `CUDA_VISIBLE_DEVICES` shows. If you set it to one card (for example, to make
+  FreeVideo use your bigger card), Automatic finds no second card. Either choose the card in Settings or name it in
+  `FREEVIDEO_LTX_SECOND_GPU` (a chosen card is used even when `CUDA_VISIBLE_DEVICES` hides it), or clear
   `CUDA_VISIBLE_DEVICES` and choose FreeVideo's main card with the setup's `--gpu` option instead (saved as
   `gpu_uuid` in `machine.json`).
   `FREEVIDEO_LTX_TEXT_ENCODER`: `auto` (default), `4bit` or `full`.

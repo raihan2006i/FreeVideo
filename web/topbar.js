@@ -19,6 +19,8 @@ import { jobs, ACTIVE } from './task_store.js';
 import { createAgentTasks } from './agent_tasks.js';
 import { title as agentTitle, failureReason } from './agent_activity.js';
 import { titleLine, fullTip } from './prompt_sections.js';
+import { LTX } from './video_engine.js';
+import { readablePrompt } from './ltx_cards.js';
 import { isNetworkTypeError, connectionLostText } from './browser_extension.js';
 import { onNotices, mountNotices, markNoticesRead, noteFromAgent, addAgentNote } from './notifications.js';
 import { CN, t0, words, capsuleState, capsuleWords, machineLine, machineFigures, isFailure, FIGURES_KEY, figuresShown } from './topbar_state.js';
@@ -265,7 +267,8 @@ function statusCapsule(t) {
 // read while the panel is open (every 2 s), the assistant's state once per opening.
 let activity = null;
 const SECONDS = (t, value) => { const s = Math.max(1, Math.round(value)); return s < 120 ? t('about {s} s', '约 {s} 秒', { s }) : t('about {minutes} min', '约 {minutes} 分钟', { minutes: Math.round(s / 60) }); };
-const jobText = row => String(row.meta?.text ?? row.prompt ?? '').replace(/\s+/g, ' ').trim();
+// In LTX-2.3 mode a card video's prompt opens with H3's card definitions: the title names the cards instead (as Creations).
+const jobText = row => { const raw = String(row.meta?.text ?? row.prompt ?? ''); return (LTX ? readablePrompt(raw) : raw).replace(/\s+/g, ' ').trim(); };
 function jobTitle(row, t) {
     if (row.source === 'agent') return agentTitle(row.job, t);
     return titleLine(jobText(row)) || ({image: t('Image', '图片'), video: t('Video', '视频'), chain: t('Long video', '长视频')}[row.kind] || t('Task', '任务'));
@@ -392,19 +395,41 @@ function buildActivity(t) {
         // The multi-GPU queue could not start because not every card was read when FreeVideo started (why is in the report).
         if (state.cards_missed) computer.append(el('p', 'fv-tb-act-hint', t('Not every graphics card was detected when FreeVideo started, so it is using one card. Restart FreeVideo to detect them again.', '本次启动未能识别全部显卡，目前只使用一张显卡。重启 FreeVideo 后会重新识别。')));
         if (!machineState) { computer.append(el('p', 'fv-tb-act-empty', t('Reading…', '正在读取…'))); return; }
-        if (state.memory_total) {
-            const big = el('div', 'fv-tb-mem'), value = el('span', 'fv-tb-mem-v', gb(state.memory_used)), unit = el('span', 'fv-tb-mem-u', ` / ${gb(state.memory_total)} GB ${t('video memory', '显存')}`);
-            big.append(value, unit);
-            const fraction = state.memory_used / state.memory_total, bar = el('span', `fv-tb-bar${fraction >= 0.95 ? ' is-warn' : ''}`), fill = el('i'); fill.style.setProperty('--p', String(Math.min(1, fraction))); bar.append(fill);
-            computer.append(big, bar);
-        }
+        // Several cards (LTX-2.3's second card, or the multi-GPU queue): each card's name, its job, memory, load and temperature.
+        const cards = Array.isArray(state.cards) && state.cards.length > 1 ? state.cards : null;
+        if (cards) card.hidden = true;
+        const role = name => name === 'second' ? t('Helps: reads the prompt, holds part of the video model', '辅助：读取提示词并承担部分视频模型')
+            : name === 'queue' ? t('Makes videos from the queue', '处理队列中的视频') : t('Makes the video', '生成视频');
         const meters = [];
-        const meter = (name, value, warn = false) => { const row = el('div', `fv-tb-meter${warn ? ' is-warn' : ''}`); row.append(el('span', '', name), el('b', '', value)); meters.push(row); };
-        if (state.temperature != null) meter(t('Temperature', '温度'), `${state.temperature} °C`, state.temperature >= 85);
-        if (state.utilization != null) meter(t('Graphics card load', '显卡占用'), `${state.utilization}%`);
+        const meter = (name, value, warn = false, into = meters) => { const row = el('div', `fv-tb-meter${warn ? ' is-warn' : ''}`); row.append(el('span', '', name), el('b', '', value)); into.push(row); };
+        const memory = reading => {
+            if (!reading.memory_total) return;
+            const big = el('div', 'fv-tb-mem'), value = el('span', 'fv-tb-mem-v', gb(reading.memory_used)), unit = el('span', 'fv-tb-mem-u', ` / ${gb(reading.memory_total)} GB ${t('video memory', '显存')}`);
+            big.append(value, unit);
+            const fraction = reading.memory_used / reading.memory_total, bar = el('span', `fv-tb-bar${fraction >= 0.95 ? ' is-warn' : ''}`), fill = el('i'); fill.style.setProperty('--p', String(Math.min(1, fraction))); bar.append(fill);
+            computer.append(big, bar);
+        };
+        const gauges = (reading, into) => {
+            if (reading.temperature != null) meter(t('Temperature', '温度'), `${reading.temperature} °C`, reading.temperature >= 85, into);
+            if (reading.utilization != null) meter(t('Graphics card load', '显卡占用'), `${reading.utilization}%`, false, into);
+        };
+        if (cards) {
+            for (const reading of cards) {
+                const head = el('div', 'fv-tb-act-card fv-tb-gpu');
+                head.textContent = [reading.name, reading.memory_total ? `${gb(reading.memory_total)} GB` : '', role(reading.role)].filter(Boolean).join(' · ');
+                computer.append(head);
+                memory(reading);
+                const own = [];
+                gauges(reading, own);
+                if (own.length) { const list = el('div', 'fv-tb-meters'); list.append(...own); computer.append(list); }
+            }
+        } else {
+            memory(state);
+            gauges(state, meters);
+        }
         if (state.disk_free != null) meter(t('Free disk', '硬盘剩余'), `${gb(state.disk_free)} GB`);
         if (meters.length) { const list = el('div', 'fv-tb-meters'); list.append(...meters); computer.append(list); }
-        if (!state.memory_total && !meters.length) computer.append(el('p', 'fv-tb-act-empty', t('No graphics card readings.', '读不到显卡信息。')));
+        if (!state.memory_total && !meters.length && !cards) computer.append(el('p', 'fv-tb-act-empty', t('No graphics card readings.', '读不到显卡信息。')));
         drawFoot();
     };
     // 4 · Notices: the notification centre's list (finished, not finished, installs); its unread count is on the capsule.
