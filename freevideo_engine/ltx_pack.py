@@ -166,3 +166,118 @@ def install(model, progress=None, check=None, *, engine_root=None, spec=None, do
         raise PackError(error.reason) from error
     except BlockingIOError as error:
         raise PackError('busy') from error
+
+
+def installed_folder(environ=None):
+    """(engine root, LTX-2.3 model folder) as a video would use them, without requiring the folder to be complete:
+    FREEVIDEO_LTX_MODEL, machine.json ltx_model, or <root>/models/ltx23/LTX-2.3-Distilled-Diffusers."""
+    import os
+    from .comfy_bridge import installation
+    from .ltx_generate import LTX_MODEL_ENV, MODEL_FOLDER
+    environ = os.environ if environ is None else environ
+    root, machine = installation(None, environ)
+    chosen = environ.get(LTX_MODEL_ENV) or machine.get('ltx_model') or Path(root) / 'models' / 'ltx23' / MODEL_FOLDER
+    return Path(root), Path(chosen).expanduser()
+
+
+class Installer:
+    """Settings > Models in LTX-2.3 mode: the model folder's state, and one background check-and-repair at a time
+    (files already checked are not read again; missing or different ones are fetched from the pinned revision)."""
+
+    def __init__(self, folder=installed_folder):
+        import threading
+        self.folder = folder
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.thread = None
+        self.value = dict(state='idle', phase=None, done=0, total=0, reason=None)
+
+    def state(self):
+        with self.lock:
+            return dict(self.value)
+
+    def _set(self, **kwargs):
+        with self.lock:
+            self.value.update(kwargs)
+
+    def status(self):
+        spec = catalog()
+        result = dict(repo=spec['repo'], revision=spec['revision'], license=spec.get('license'),
+                      install=self.state())
+        try:
+            _, model = self.folder()
+            result.update(folder=str(model), **status(model, spec))
+        except (OSError, ValueError) as error:
+            result.update(folder=None, ready=False, error=str(error))
+        return result
+
+    def start(self):
+        import threading
+        import time
+        with self.lock:
+            if self.thread is not None and self.thread.is_alive():
+                return dict(self.value)
+            self.stop = threading.Event()
+            self.value = dict(state='running', phase='verify', done=0, total=0, reason=None, started=time.time())
+            self.thread = threading.Thread(target=self._run, args=(self.stop,), name='freevideo-ltx-model', daemon=True)
+            self.thread.start()
+            return dict(self.value)
+
+    def cancel(self):
+        self.stop.set()
+        return self.state()
+
+    def _run(self, stop):
+        def check():
+            if stop.is_set():
+                raise InterruptedError('cancelled')
+
+        def progress(value):
+            self._set(phase=value.get('phase'), done=value.get('done', 0), total=value.get('total', 0))
+        try:
+            root, model = self.folder()
+            result = install(model, progress, check, engine_root=root)
+            self._set(state='done', result=result, reason=None)
+        except InterruptedError:
+            self._set(state='cancelled', reason=None)
+        except PackError as error:
+            self._set(state='failed', reason=error.reason)
+        except Exception:
+            self._set(state='failed', reason='failed')
+
+
+def register():
+    """GET /freevideo/ltx-model: the LTX-2.3 folder's state; POST {action: check|cancel}. LTX-2.3 mode only."""
+    import asyncio
+    from aiohttp import web
+    from server import PromptServer
+    from .video_model import current
+    server = PromptServer.instance
+    if server is None or getattr(server, '_freevideo_ltx_model', None) is not None:
+        return
+    installer = server._freevideo_ltx_model = Installer()
+
+    def reply(value, status=200):
+        return web.json_response(value, status=status, headers={'Cache-Control': 'no-store'})
+
+    @server.routes.get('/freevideo/ltx-model')
+    async def ltx_model_status(request):
+        if current() != 'ltx23':
+            return reply({'reason': 'not_ltx'}, 404)
+        return reply(await asyncio.to_thread(installer.status))
+
+    @server.routes.post('/freevideo/ltx-model')
+    async def ltx_model_action(request):
+        if current() != 'ltx23':
+            return reply({'reason': 'not_ltx'}, 404)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or set(body) != {'action'} or body['action'] not in ('check', 'cancel'):
+                raise ValueError('Invalid request')
+        except (ValueError, TypeError):
+            return reply({'reason': 'failed'}, 400)
+        if body['action'] == 'cancel':
+            installer.cancel()
+        else:
+            installer.start()
+        return reply(await asyncio.to_thread(installer.status))

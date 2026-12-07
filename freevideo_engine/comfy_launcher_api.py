@@ -92,6 +92,9 @@ def launcher_view(page, server, now=None):
 def video_model_installed(engine_root):
     """False only for an installation set up with MiniMax H3 Image alone (machine.json says so); one set up for an
     open video model (video_engine, LTX-2.3) makes videos."""
+    from .video_model import open_mode
+    if open_mode():
+        return True   # Wan 2.2 / LTX-2.3 mode: never offer to add MiniMax H3's video model
     try:
         machine = json.loads((Path(engine_root) / 'machine.json').read_text(encoding='utf-8'))
     except (OSError, ValueError, TypeError):
@@ -226,4 +229,7 @@ def register():
         # A JSON body: a plain cross-site form cannot send one, so another site cannot open the installation.
         if request.content_type != 'application/json':
             return web.json_response(dict(error='Expected application/json'), status=415)
+        from .video_model import open_mode
+        if open_mode():
+            return web.json_response(dict(error='MiniMax H3 is not used in this mode'), status=409)
         return web.json_response(dict(launcher=request_add_video(server)))

@@ -537,6 +537,11 @@ def register():
             if not isinstance(value, dict):
                 raise ValueError('Invalid setup request')
             name = request.match_info['action']
+            from .video_model import label, open_mode
+            if name in ('inspect', 'install', 'use', 'calibrate') and open_mode():
+                # Wan 2.2 / LTX-2.3 mode: MiniMax H3's installer would plan H3 / VDN downloads; it stays off.
+                raise ValueError("FreeVideo runs %s here, so MiniMax H3's installer is off. Repair the installation "
+                                 "from the FreeVideo launcher." % label())
             if name == 'inspect':
                 result = setup.inspect(value)
             elif name == 'model-directories':

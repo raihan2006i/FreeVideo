@@ -237,6 +237,17 @@ still wins). From a terminal the same is:
 setup.cmd --only ltx [--ltx-model <existing LTX-2.3-Distilled-Diffusers folder>]
 ```
 
+Setup still fetches VDN's and the H3 text encoder's source code (no weights): VDN brings the patched Diffusers the
+picture models (MOSS-Image, FLUX.2 [klein]) run on.
+
+**Settings › Models** shows LTX-2.3's own card (`/freevideo/ltx-model`, `ltx_pack.Installer`, `web/settings_open_video.js`):
+whether every file matches the pinned release, **Check files** (a one-time hash check of files not yet checked) and
+**Download missing** (only missing or different files, from the pinned revision). In LTX-2.3 and Wan 2.2 mode, MiniMax
+H3's installer card, Check installation, Add-on models (Replace person, All quality levels) and Performance
+measurement are hidden, and the engine refuses them too: `/freevideo/setup` inspect / install / use / calibrate, the
+Replace person and Fast level downloads (`/freevideo/swap-lora`, `/freevideo/fast-pack`) and "Add video model"
+(`/freevideo/launcher/add-video`).
+
 **By hand.** LTX runs in its own Python environment, apart from FreeVideo's (the same one as Wan mode's works), and
 its weights are about 95 GB (88 GiB).
 

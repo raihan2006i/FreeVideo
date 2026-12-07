@@ -93,6 +93,8 @@ async def comfy_entrypoint():
     swap_lora_routes()
     from .freevideo_engine.fast_pack import register as fast_pack_routes
     fast_pack_routes()
+    from .freevideo_engine.ltx_pack import register as ltx_model_routes
+    ltx_model_routes()
     from .freevideo_engine.comfy_metadata import register as workflow_backfill
     workflow_backfill()
     try:

@@ -1622,3 +1622,55 @@ class LtxSetup(unittest.TestCase):
             self.assertIsNone(video_model.installed(root))   # only an open model is ever taken from the file
         source = (PACKAGE / 'bootstrap.py').read_text(encoding='utf-8')
         self.assertIn("getattr(args, 'only', 'all') != 'ltx'", source)  # no Qwen-Image download after an LTX setup
+
+
+class LtxSettings(unittest.TestCase):
+    """Settings > Models in LTX-2.3 mode: LTX's own card (/freevideo/ltx-model), and MiniMax H3's installer, Replace
+    person, the Fast level and "add the video model" refused in open modes."""
+
+    def test_model_card_status(self):
+        import hashlib, tempfile
+        from unittest import mock
+        from freevideo_engine import ltx_pack
+        good = b'weights'
+        spec = dict(format=1, repo='diffusers/LTX-2.3-Distilled-Diffusers', revision='0' * 40, files=[
+            dict(file='a.safetensors', bytes=len(good), sha256=hashlib.sha256(good).hexdigest()),
+            dict(file='b.json', bytes=3, sha256='0' * 64)])
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(ltx_pack, 'catalog', return_value=spec):
+            model = Path(folder) / 'ltx'
+            model.mkdir()
+            (model / 'a.safetensors').write_bytes(good)
+            installer = ltx_pack.Installer(folder=lambda: (Path(folder), model))
+            value = installer.status()
+            self.assertEqual((value['folder'], value['ready'], value['missing'], value['unchecked']),
+                             (str(model), False, ['b.json'], ['a.safetensors']))
+            self.assertEqual((value['missing_bytes'], value['install']['state']), (3, 'idle'))
+
+            def broken():
+                raise ValueError('FreeVideo setup is missing.')
+            value = ltx_pack.Installer(folder=broken).status()
+            self.assertEqual((value['folder'], value['ready'], value['error']), (None, False, 'FreeVideo setup is missing.'))
+
+    def test_no_h3_video_offered_in_open_modes(self):
+        import tempfile
+        from unittest import mock
+        from freevideo_engine.comfy_launcher_api import video_model_installed
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'machine.json').write_text('{"video_model": false}', encoding='utf-8')
+            with mock.patch.dict(os.environ, {'FREEVIDEO_VIDEO_MODEL': 'h3'}):
+                self.assertFalse(video_model_installed(folder))
+            with mock.patch.dict(os.environ, {'FREEVIDEO_VIDEO_MODEL': 'ltx23'}):
+                self.assertTrue(video_model_installed(folder))
+
+    def test_h3_installers_refused_in_open_modes(self):
+        setup = (PACKAGE / 'comfy_setup.py').read_text(encoding='utf-8')
+        self.assertIn("if name in ('inspect', 'install', 'use', 'calibrate') and open_mode():", setup)
+        for name in ('swap_lora.py', 'fast_pack.py'):
+            text = (PACKAGE / name).read_text(encoding='utf-8')
+            self.assertIn("elif open_mode():\n", text)
+            self.assertIn("return reply({'reason': 'open_model'}, 409)", text)
+        launcher = (PACKAGE / 'comfy_launcher_api.py').read_text(encoding='utf-8')
+        self.assertIn("MiniMax H3 is not used in this mode", launcher)
+        page = (PACKAGE.parent / 'web' / 'settings_room.js').read_text(encoding='utf-8')
+        self.assertIn('addHead.hidden = addCard.hidden = true;', page)
+        self.assertIn("hero.hidden = kind === 'ready' || WAN;", page)

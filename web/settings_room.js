@@ -24,6 +24,8 @@ import { createUpdateNotice, releaseNotesInto, productVersion } from './updates.
 import { createImageGenClient } from './image_generation.js';
 import { IMAGE_MODELS, modelState, pausedText, continueUse } from './image_view_models.js';
 import { swapLoraFailureText } from './swap_lora.js';
+import { WAN, LTX, ENGINE_LABEL } from './video_engine.js';
+import { openVideoCard } from './settings_open_video.js';
 import { MODULES } from './health.js';
 import { userMessage } from './user_message.js';
 import { createVerdicts, describeVerdict, feedbackDraft } from './lora_check.js';
@@ -284,6 +286,13 @@ export async function openSetup(options) {
     // The first-use download is said on hover only, not as a standing line.
     const addHead = tip(groupHead(t('Add-on models', '附加模型')), t('Add-on models', '附加模型'), t('Also downloaded the first time they are used', '第一次用到时也会自动下载'));
     models.append(imageHead, imageCard, addHead, addCard);
+    // Wan 2.2 / LTX-2.3 mode: the video card is the open model's own; MiniMax H3's installer card, Replace person and
+    // the quality levels (H3's files) are not shown (the engine refuses them too).
+    if (WAN) {
+        const open = openVideoCard({api, t, ltx: LTX, label: ENGINE_LABEL, isOpen: () => dialog.open});
+        hero.replaceWith(open.element);
+        addHead.hidden = addCard.hidden = true;
+    }
 
     // Folders: set once and rarely again, folded away.
     const folders = fold({iconName: 'folder', title: t('Advanced: installation and model folders', '高级：安装位置与模型文件夹'), sub: ''});
@@ -1306,7 +1315,7 @@ export async function openSetup(options) {
         heroIcon.replaceChildren(icon(iconName, 'fv-i'));
         // The folder is said once, under Advanced: install location and model folders.
         heroSub.textContent = kind === 'busy' && busyLabel ? busyLabel : t('Video models', '视频模型');
-        hero.hidden = kind === 'ready'; headInspect.hidden = kind !== 'ready';
+        hero.hidden = kind === 'ready' || WAN; headInspect.hidden = kind !== 'ready' || WAN;
         setText(inspect, kind === 'failed' || kind === 'readerr' ? t('Retry', '重试') : kind === 'stopped' ? t('Continue', '继续安装') : kind === 'none' ? t('Check and install', '检查并安装') : t('Check installation', '检查安装'));
         const primary = kind === 'none' || kind === 'stale' || kind === 'stopped';
         inspect.classList.toggle('is-primary', primary); inspect.classList.toggle('is-fill', !primary);
@@ -1329,7 +1338,7 @@ export async function openSetup(options) {
         reserveHead.firstChild.textContent = unified ? t('Reserved unified memory', '预留统一内存') : t('Reserved VRAM', '预留显存');
         // Mac generation shares unified memory and has no compatibility levels.
         compat.setUnified(unified);
-        calibrateHead.hidden = calibrateCard.hidden = unified;
+        calibrateHead.hidden = calibrateCard.hidden = unified || WAN;   // it measures MiniMax H3
         preloadRow.sub.textContent = preloadSub(unified);
         reserve.setAttribute('aria-label', reserveHead.firstChild.textContent);
         reserve.min = unified ? '1' : '0.2';

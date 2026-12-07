@@ -344,8 +344,12 @@ def register():
                 raise ValueError('Invalid request')
         except (ValueError, TypeError):
             return reply({'reason': 'failed'}, 400)
+        from .video_model import open_mode
         if body['action'] == 'cancel':
             installer.cancel()
+        elif open_mode():
+            # The Fast level is MiniMax H3's: never fetched in Wan 2.2 / LTX-2.3 mode.
+            return reply({'reason': 'open_model'}, 409)
         elif not (await asyncio.to_thread(installer.status))['present']:
             installer.start()
         return reply(await asyncio.to_thread(installer.status))
