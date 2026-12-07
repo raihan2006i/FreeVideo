@@ -349,7 +349,8 @@ def probe_host(descriptor, python=None):
 
 
 def local_url(value):
-    value = value.strip() or 'http://127.0.0.1:8188'
+    from .product import get
+    value = value.strip() or 'http://127.0.0.1:%d' % get('port')
     parsed = urlsplit(value if '://' in value else 'http://' + value)
     host = parsed.hostname
     try:

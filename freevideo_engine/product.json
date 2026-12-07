@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "FreeVideo LTX",
+  "app_id": "FreeVideo.LTX.Launcher",
+  "launcher_folder": "FreeVideo-LTX-launcher",
+  "install_folder": "FreeVideo-LTX",
+  "shortcut": "FreeVideo LTX",
+  "port": 8288,
+  "repository": "raihan2006i/FreeVideo",
+  "updates": false,
+  "mirror": null,
+  "video_models": ["ltx23"]
+}

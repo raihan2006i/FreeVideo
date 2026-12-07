@@ -140,6 +140,13 @@ class BrowserRefused(OSError):
 # Texts a function gave only in Chinese (no English to look the pair up by); Session.both notes them, tests read it.
 CHINESE_ONLY = set()
 
+def product_view():
+    """What the launcher page shows of this build (product.json): its name, releases page and model choices."""
+    from .product import get, ltx_only
+    return dict(name=get('name'), releases='https://github.com/%s/releases/latest' % get('repository'),
+                ltx_only=ltx_only())
+
+
 def ltx_installation(machine):
     """An installation set up for LTX-2.3 mode (bootstrap --only ltx records it in machine.json)."""
     return isinstance(machine, dict) and machine.get('video_engine') == 'ltx23'
@@ -231,14 +238,17 @@ class Session:
         self.store = store or Store(launcher_root())
         saved = self.store.read()
         home = Path(os.environ.get('USERPROFILE') or os.environ.get('HOME') or launcher_root().parent)
-        self.form = dict(comfy='', destination=str(home / 'FreeVideo'), engine='', python='',
-                         url='http://127.0.0.1:8188', models='', model_dirs=[], model_method='auto', environment_method='auto',
+        from .product import get as product, ltx_only
+        self.form = dict(comfy='', destination=str(home / product('install_folder')), engine='', python='',
+                         url='http://127.0.0.1:%d' % product('port'), models='', model_dirs=[], model_method='auto', environment_method='auto',
                          separate=False, repair=False, new_comfy=True, offline_runtime='', offline_models=[],
                          imported_archives=[], kept_archives=[], sampling_caches=not saved.get('installation'),
                          image_model=False, prompt_model=False, prompt_hint_dismissed=False,
-                         install_model='video')
+                         install_model='ltx' if ltx_only() else 'video')
         self.form['lan_access'] = False
         self.form.update({k: v for k, v in saved.items() if k in self.form})
+        if ltx_only():
+            self.form['install_model'] = 'ltx'   # FreeVideo LTX installs LTX-2.3 alone (product.json)
         if 'environment_method' not in saved and self.form['offline_runtime']:
             self.form['environment_method'] = 'manual'
         if self.form['model_method'] == 'reuse':
@@ -508,6 +518,9 @@ class Session:
             raise ValueError('Unknown model download method')
         if key == 'install_model' and value not in ('video', 'image', 'ltx'):
             raise ValueError('Unknown model to install')
+        from .product import ltx_only
+        if key == 'install_model' and ltx_only() and value != 'ltx':
+            raise ValueError('This FreeVideo installs LTX-2.3 Video only')
         if self.form[key] == value:
             return
         if self.importer.state.get('status') == 'review':
@@ -776,6 +789,10 @@ class Session:
         form = self.form if form is None else form
         if ltx_installation(self.installed_machine()):
             return True
+        from .product import ltx_only
+        if ltx_only():
+            # FreeVideo LTX: a first installation (or one without a video model) is LTX-2.3, whatever is saved.
+            return self.model_choice(form)
         return form.get('install_model') == 'ltx' and self.model_choice(form)
 
     def setup_values(self, form=None, **extra):
@@ -912,7 +929,9 @@ class Session:
             if not self.can_repair():
                 return
             self.remember(self.selected, persist=False)
-            if self.installed_machine().get('video_model') is not False or ltx_installation(self.installed_machine()):
+            from .product import ltx_only
+            if (self.installed_machine().get('video_model') is not False or ltx_installation(self.installed_machine())
+                    or ltx_only()):
                 return
             self.form['install_model'] = 'video'
             self.repair_request = None
@@ -3260,6 +3279,7 @@ class Session:
             model_choice=self.model_choice(), image_only=self.image_only_choice(),
             image_installed=self.installed_machine().get('video_model') is False and not ltx_installation(self.installed_machine()),
             ltx_only=self.ltx_choice(), ltx_installed=ltx_installation(self.installed_machine()),
+            product=product_view(),
             video_missing=self.page == 'launcher' and self.video_missing(), can_add_video=self.can_repair(),
             page=self.page, status=('review' if offline_review else self.importer.state['status'] if offline_progress
                                     else row.get('status', 'idle')), busy=busy, working=working,

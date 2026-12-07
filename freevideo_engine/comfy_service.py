@@ -31,7 +31,9 @@ from . import engine_binding, uv_restore
 
 DIAGNOSE = 'If it keeps failing, run ./freevideo diagnose and send the report.'
 
-DEFAULT_PORT = 8188
+from .product import get as _product
+
+DEFAULT_PORT = _product('port')   # upstream 8188; FreeVideo LTX its own
 RECORD = 'comfyui-cli.json'
 STATE = 'service.json'
 TOKEN = 'access-token'

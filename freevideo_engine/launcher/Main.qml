@@ -4,11 +4,14 @@ import QtQuick.Layouts
 
 ApplicationWindow {
     id: win
-    title: unifiedChrome ? "" : "FreeVideo"
+    title: unifiedChrome ? "" : productName
     readonly property bool unifiedChrome: Qt.platform.os === "osx"
     color: unifiedChrome ? theme.canvas : theme.bg
     width: 1280; height: 860
     property var s: initialState
+    // This build's name and releases page (product.json; upstream: FreeVideo).
+    readonly property string productName: s.product ? s.product.name : "FreeVideo"
+    readonly property string releasesPage: s.product ? s.product.releases : "https://github.com/FlashML-org/FreeVideo/releases/latest"
     // Controls take the window's font; plain text items bind the same list (FText and the few below).
     font.family: backend.fontFamily
     // The web page's settings change the same interface language; take it when the launcher comes back to the front.
@@ -468,7 +471,7 @@ ApplicationWindow {
                 Layout.preferredWidth: 150; Layout.preferredHeight: 25
                 Layout.topMargin: 14; Layout.leftMargin: 6; Layout.bottomMargin: 31
                 smooth: true; mipmap: true
-                Accessible.role: Accessible.Graphic; Accessible.name: "FreeVideo"
+                Accessible.role: Accessible.Graphic; Accessible.name: win.productName
             }
             FNav { objectName: "navLauncher"; glyph: "play"; text: t("Launch", "启动"); iconOnly: win.narrow; Layout.fillWidth: true; selected: s.page === "launcher"; enabled: s.selected && !s.busy; onClicked: backend.action("launcher", false) }
             FNav { objectName: "navSetup"; glyph: "download"; text: t("Installation", "安装"); iconOnly: win.narrow; Layout.fillWidth: true; selected: s.page !== "launcher"; enabled: s.can_manage && !s.portable; onClicked: backend.action("setup", false) }
@@ -693,11 +696,11 @@ ApplicationWindow {
                             // A threat report, a policy or Smart App Control stops the same file again from that folder; a browser
                             // download shows the security software's own way to allow it, so the releases page leads there.
                             FButton { objectName: "latestLauncherPrimary"; visible: updateStartRefused; primary: true
-                                      text: t("Download the latest ↗", "下载最新版 ↗"); onClicked: backend.link("https://github.com/FlashML-org/FreeVideo/releases/latest") }
+                                      text: t("Download the latest ↗", "下载最新版 ↗"); onClicked: backend.link(win.releasesPage) }
                             FButton { objectName: "openUpdateFolder"; visible: s.failure.kind === "update-start-blocked" && !!s.failure.path; primary: !updateStartRefused
                                       text: t("Open download location", "打开下载位置"); onClicked: backend.openUpdateFolder() }
                             FButton { objectName: "latestLauncherLink"; visible: s.failure.kind === "older-launcher" || (s.failure.kind === "update-start-blocked" && !updateStartRefused); flat: true
-                                      text: t("Download the latest ↗", "下载最新版 ↗"); onClicked: backend.link("https://github.com/FlashML-org/FreeVideo/releases/latest") }
+                                      text: t("Download the latest ↗", "下载最新版 ↗"); onClicked: backend.link(win.releasesPage) }
                             // A missing Visual C++ runtime: Microsoft's page, not the installer file itself; the person can fix it, so no report.
                             FButton { objectName: "vcRuntimeLink"; visible: s.failure.kind === "vc-runtime"
                                       text: t("Download runtime ↗", "下载运行库 ↗"); onClicked: backend.link("https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist") }
@@ -837,14 +840,14 @@ ApplicationWindow {
                         objectName: "installModelChoice"; visible: !!s.model_choice
                         Layout.fillWidth: true; spacing: 12
                         FChoice {
-                            objectName: "installVideoModel"; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 1; Layout.fillHeight: true
+                            objectName: "installVideoModel"; visible: !(s.product && s.product.ltx_only); Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 1; Layout.fillHeight: true
                             text: "MiniMax H3\u00a0Video"
                             detail: checked ? t("Makes videos.", "生成视频。") : t("Makes videos. Can be added later in the app.", "生成视频。以后可在应用内添加。")
                             checked: !s.image_only && !s.ltx_only; enabled: !s.busy
                             onClicked: backend.edit("install_model", "video")
                         }
                         FChoice {
-                            objectName: "installImageModel"; Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 1; Layout.fillHeight: true
+                            objectName: "installImageModel"; visible: !(s.product && s.product.ltx_only); Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 1; Layout.fillHeight: true
                             text: "MiniMax H3\u00a0Image"
                             detail: s.image_installed ? t("Installed.", "已安装。") : checked ? t("Makes images.", "生成图片。") : t("Makes images. Can be added later in the app.", "生成图片。以后可在应用内添加。")
                             checked: !!s.image_only; enabled: !s.busy
@@ -1063,7 +1066,7 @@ ApplicationWindow {
                             Layout.fillWidth: true; columns: win.narrow ? 1 : 2; columnSpacing: 16; rowSpacing: win.narrow ? 2 : 8
                             FText { text: "ComfyUI"; color: theme.muted; font.pixelSize: theme.micro + 1 }
                             FText { text: s.review.comfy; font.pixelSize: theme.micro + 1; Layout.fillWidth: true; elide: Text.ElideMiddle; maximumLineCount: 1; wrapMode: Text.NoWrap }
-                            FText { text: "FreeVideo"; color: theme.muted; font.pixelSize: theme.micro + 1 }
+                            FText { text: win.productName; color: theme.muted; font.pixelSize: theme.micro + 1 }
                             FText { text: s.review.engine; font.pixelSize: theme.micro + 1; Layout.fillWidth: true; elide: Text.ElideMiddle; maximumLineCount: 1; wrapMode: Text.NoWrap }
                         }
                         Rectangle { Layout.fillWidth: true; height: 1; color: theme.border }
@@ -1283,7 +1286,7 @@ ApplicationWindow {
                             // A row appears only when it has a value.
                             FText { visible: !!s.form.comfy; text: "ComfyUI"; color: theme.muted; font.pixelSize: theme.micro + 1 }
                             FText { visible: !!s.form.comfy; text: s.form.comfy; font.pixelSize: theme.micro + 1; Layout.fillWidth: true; elide: Text.ElideMiddle; maximumLineCount: 1 }
-                            FText { visible: !!s.form.engine; text: "FreeVideo"; color: theme.muted; font.pixelSize: theme.micro + 1 }
+                            FText { visible: !!s.form.engine; text: win.productName; color: theme.muted; font.pixelSize: theme.micro + 1 }
                             FText { visible: !!s.form.engine; text: s.form.engine; font.pixelSize: theme.micro + 1; Layout.fillWidth: true; elide: Text.ElideMiddle; maximumLineCount: 1 }
                         }
                         RowLayout {

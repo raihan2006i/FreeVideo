@@ -53,7 +53,7 @@ def _shipped():
         pass
     try:
         from . import launcher_update
-        addresses += [launcher_update.MIRROR_BASE, launcher_update.API, launcher_update.WEB]
+        addresses += [a for a in (launcher_update.MIRROR_BASE, launcher_update.API, launcher_update.WEB) if a]
         repositories.append(launcher_update.REPOSITORY)
     except Exception:
         pass

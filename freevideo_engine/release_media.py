@@ -45,7 +45,7 @@ def _address(url, allowed):
     parts = urllib.parse.urlsplit(url)
     if parts.query or parts.fragment or '/../' in parts.path or parts.path.endswith('/..'):
         return False
-    return (url.startswith((MIRROR_BASE + '/', WEB + '/releases/download/'))
+    return (url.startswith(tuple(p for p in (MIRROR_BASE and MIRROR_BASE + '/', WEB + '/releases/download/') if p))
             and suffix(url) in allowed)
 
 

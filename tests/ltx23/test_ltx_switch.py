@@ -1674,3 +1674,67 @@ class LtxSettings(unittest.TestCase):
         page = (PACKAGE.parent / 'web' / 'settings_room.js').read_text(encoding='utf-8')
         self.assertIn('addHead.hidden = addCard.hidden = true;', page)
         self.assertIn("hero.hidden = kind === 'ready' || WAN;", page)
+
+
+class ProductIdentity(unittest.TestCase):
+    """FreeVideo LTX (product.json) next to upstream FreeVideo: its own launcher folder, taskbar identity, shortcut,
+    install folder, port and releases; without product.json every value is upstream's."""
+
+    def fresh(self, text=None):
+        import tempfile
+        from unittest import mock
+        from freevideo_engine import product
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / 'product.json'
+        if text is not None:
+            path.write_text(text, encoding='utf-8')
+        patches = [mock.patch.object(product, 'FILE', path), mock.patch.object(product, '_value', [])]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return product
+
+    def test_upstream_without_file(self):
+        product = self.fresh()
+        self.assertTrue(product.upstream())
+        self.assertEqual((product.get('launcher_folder'), product.get('port'), product.get('repository'), product.get('updates')),
+                         ('FreeVideo-launcher', 8188, 'FlashML-org/FreeVideo', True))
+        self.assertFalse(product.ltx_only())
+
+    def test_shipped_file_is_apart_from_upstream(self):
+        from freevideo_engine import product
+        import json
+        value = product._checked(json.loads(product.FILE.read_text(encoding='utf-8')))
+        for key in ('name', 'app_id', 'launcher_folder', 'install_folder', 'shortcut', 'port', 'repository'):
+            self.assertNotEqual(value[key], product.UPSTREAM[key], key)
+        self.assertEqual((value['video_models'], value['updates'], value['mirror']), (('ltx23',), False, None))
+        self.assertNotIn(value['port'], range(8188, 8188 + 12))   # upstream's first_free_port range
+
+    def test_bad_values_refused(self):
+        for text in ('{"format": 2}', '{"format": 1, "port": 80}', '{"format": 1, "launcher_folder": "a/b"}',
+                     '{"format": 1, "video_models": ["wan22"]}', '{"format": 1, "updates": "no"}',
+                     '{"format": 1, "mirror": "http://x"}'):
+            with self.assertRaises(ValueError, msg=text):
+                self.fresh(text).current()
+
+    def test_places_follow_the_file(self):
+        import os as _os
+        from unittest import mock
+        product = self.fresh('{"format": 1, "launcher_folder": "X-launcher", "port": 9300, "video_models": ["ltx23"]}')
+        from freevideo_engine import desktop_runtime, startup_error, launcher_session
+        with mock.patch.dict(_os.environ, {'LOCALAPPDATA': 'C:/L'}, clear=False):
+            _os.environ.pop('FREEVIDEO_LAUNCHER_HOME', None)
+            self.assertEqual(desktop_runtime.launcher_root().name, 'X-launcher')
+            self.assertEqual(startup_error.launcher_folder().name, 'X-launcher')
+        self.assertEqual(launcher_session.product_view()['ltx_only'], True)
+        self.assertTrue(product.ltx_only())
+
+    def test_updates_off_never_reach_upstream(self):
+        from unittest import mock
+        from freevideo_engine import launcher_update, product
+        with mock.patch.object(product, '_value', [dict(product.UPSTREAM, updates=False, name='FreeVideo LTX')]), \
+                mock.patch.object(launcher_update, '_github_release') as github:
+            with self.assertRaisesRegex(ValueError, 'Automatic updates are off'):
+                launcher_update.latest_release()
+            github.assert_not_called()

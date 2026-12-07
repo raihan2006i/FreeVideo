@@ -33,6 +33,12 @@ class ApiError(Exception):
         super().__init__(errors.text(error))
 
 
+def _default_port():
+    """ComfyUI's first port for this build (product.json; upstream 8188)."""
+    from ..product import get
+    return get('port')
+
+
 def local_file(path):
     try:
         source = Path(path).expanduser()
@@ -116,7 +122,8 @@ class Client:
             endpoint = json.loads((root / 'agent' / 'endpoint.json').read_text(encoding='utf-8'))
         except (OSError, ValueError):
             pass
-        self.url = endpoint_url(url or os.environ.get('FREEVIDEO_URL') or (endpoint.get('url') if isinstance(endpoint, dict) else None) or 'http://127.0.0.1:8188')
+        self.url = endpoint_url(url or os.environ.get('FREEVIDEO_URL') or (endpoint.get('url') if isinstance(endpoint, dict) else None)
+                                 or 'http://127.0.0.1:%d' % _default_port())
         self.opener = controlled_opener()
         if token is None:
             try:

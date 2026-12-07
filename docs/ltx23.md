@@ -301,6 +301,26 @@ As with Wan mode, the FreeVideo launcher updates its own copy of FreeVideo autom
 branch: run LTX mode from a separate clone with its own ComfyUI, engine folder and Python environments
 ([docs/wan22.md](wan22.md#setup) describes how).
 
+## FreeVideo LTX (its own launcher)
+
+This branch ships `freevideo_engine/product.json`, which makes its launcher **FreeVideo LTX**, installable next to
+upstream FreeVideo on the same computer (`freevideo_engine/product.py` reads it; without the file every value is
+upstream's):
+
+| | Upstream FreeVideo | FreeVideo LTX |
+|---|---|---|
+| Launcher settings and window lock | `%LOCALAPPDATA%\FreeVideo-launcher` | `%LOCALAPPDATA%\FreeVideo-LTX-launcher` |
+| Taskbar identity | `FlashML.FreeVideo.Launcher` | `FreeVideo.LTX.Launcher` |
+| Desktop shortcut | `FreeVideo` | `FreeVideo LTX` |
+| Default installation folder | `%USERPROFILE%\FreeVideo` | `%USERPROFILE%\FreeVideo-LTX` |
+| First ComfyUI port | 8188 (then the next free one) | 8288 |
+| Releases | FlashML-org/FreeVideo (+ ModelScope mirror) | raihan2006i/FreeVideo (no mirror) |
+| Model step | MiniMax H3 Video / Image, LTX-2.3 Video | LTX-2.3 Video only |
+
+Automatic updates are off (`"updates": false`) until FreeVideo LTX publishes releases signed with its own key:
+upstream's releases are never taken, and the launcher points to this repository's Releases page instead. Only one of
+the two can generate at a time on one graphics card.
+
 ## Command line
 
 ```

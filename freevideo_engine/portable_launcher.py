@@ -35,7 +35,7 @@ class PortableController(Controller):
         self.selection = dict(root=plain(portable.inside(self.root, self.bundle['comfy'])),
             engine=str(self.root/'engine'), source=str(self.source),
             python=plain(portable.inside(self.root, self.bundle['python'])),
-            url=local_url(url or 'http://127.0.0.1:8188'), ready=False, separate=False,
+            url=local_url(url or ''), ready=False, separate=False,
             lan_access=(values.get('installation') or {}).get('lan_access', values.get('lan_access', False)) is True,
             lan_port=(values.get('installation') or {}).get('lan_port', (self.selection or {}).get('lan_port')))
         self.state = dict(status='bundled', selection=dict(self.selection),

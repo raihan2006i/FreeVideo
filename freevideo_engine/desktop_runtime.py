@@ -37,10 +37,11 @@ def parse_progress_line(line):
 def launcher_root():
     if os.environ.get('FREEVIDEO_LAUNCHER_HOME'):
         return Path(os.environ['FREEVIDEO_LAUNCHER_HOME'])
+    from .product import get   # upstream: FreeVideo / FreeVideo-launcher; FreeVideo LTX has its own
     if sys.platform == 'darwin':
-        return Path.home() / 'Library/Application Support/FreeVideo/launcher'
+        return Path.home() / 'Library/Application Support' / get('install_folder') / 'launcher'
     home = os.environ.get('LOCALAPPDATA') or str(Path.home())
-    return Path(home) / 'FreeVideo-launcher'
+    return Path(home) / get('launcher_folder')
 
 
 def foreign_environment(root):

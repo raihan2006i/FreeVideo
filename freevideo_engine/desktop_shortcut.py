@@ -90,7 +90,8 @@ def write_link(path, target, arguments, working_directory, icon):
         method(link, 20, [c.c_wchar_p], str(target))
         method(link, 11, [c.c_wchar_p], subprocess.list2cmdline(arguments))
         method(link, 9, [c.c_wchar_p], str(working_directory))
-        method(link, 7, [c.c_wchar_p], 'FreeVideo')
+        from .product import get
+        method(link, 7, [c.c_wchar_p], get('name'))
         method(link, 17, [c.c_wchar_p, c.c_int], str(icon), 0)
         persist_iid = GUID('0000010b-0000-0000-c000-000000000046')
         method(link, 0, [c.POINTER(GUID), c.POINTER(c.c_void_p)], c.byref(persist_iid), c.byref(persist))
@@ -286,15 +287,17 @@ def _renamed(folder, entry, target):
 
 def _link_path(folder, entry, target):
     """Select the managed link without changing it or preparing a launcher copy."""
-    path = folder / 'FreeVideo.lnk'
+    from .product import get
+    name = get('shortcut')   # upstream FreeVideo.lnk; FreeVideo LTX its own
+    path = folder / (name + '.lnk')
     old = Path(entry['path']) if entry.get('path') else None
     if old is not None and old.parent == folder and old.is_file() and _ours(old, entry, target):
         path = old
     elif not (path.is_file() and _ours(path, entry, target)):
         path = _renamed(folder, entry, target) or path
         index = 2
-        while path.name.startswith('FreeVideo') and path.exists() and not _ours(path, entry, target):
-            path = folder / ('FreeVideo (%d).lnk' % index); index += 1
+        while path.name.startswith(name) and path.exists() and not _ours(path, entry, target):
+            path = folder / ('%s (%d).lnk' % (name, index)); index += 1
     return path
 
 

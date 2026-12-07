@@ -18,9 +18,10 @@ def launcher_folder():
     """The packaged launcher's own folder (desktop_runtime.launcher_root), without importing the engine."""
     if os.environ.get('FREEVIDEO_LAUNCHER_HOME'):
         return Path(os.environ['FREEVIDEO_LAUNCHER_HOME'])
+    from .product import get   # standard library only, like this module
     if sys.platform == 'darwin':
-        return Path.home() / 'Library/Application Support/FreeVideo/launcher'
-    return Path(os.environ.get('LOCALAPPDATA') or str(Path.home())) / 'FreeVideo-launcher'
+        return Path.home() / 'Library/Application Support' / get('install_folder') / 'launcher'
+    return Path(os.environ.get('LOCALAPPDATA') or str(Path.home())) / get('launcher_folder')
 
 
 def save(detail, folder):

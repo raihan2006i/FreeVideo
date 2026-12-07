@@ -12,7 +12,8 @@ def taskbar_identity():
         function = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
         function.argtypes = [ctypes.c_wchar_p]
         function.restype = ctypes.c_long
-        function('FlashML.FreeVideo.Launcher')
+        from .product import get
+        function(get('app_id'))
 
 
 def folder_opener():

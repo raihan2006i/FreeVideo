@@ -32,9 +32,11 @@ from .system import windows
 
 ed25519, keys = load('freevideo_ed25519'), load('freevideo_update_keys')
 
-REPOSITORY = 'FlashML-org/FreeVideo'
-# Mirror repository on the ModelScope domestic site; the release script uploads each release there.
-MIRROR_BASE = 'https://modelscope.cn/models/BowenXue/FreeVideo-releases/resolve/master'
+from .product import get as _product
+# Upstream's release repository and its ModelScope mirror (the release script uploads each release there); a build
+# with product.json (FreeVideo LTX) names its own repository and may have no mirror.
+REPOSITORY = _product('repository')
+MIRROR_BASE = _product('mirror') or ''
 # ModelScope redirects large files to its regional CDN: cdn-lfs-cn-<n>.modelscope.cn.
 MIRROR_CDN = re.compile(r'cdn-lfs-cn-[0-9]{1,2}\.modelscope\.cn')
 UPDATE_STALL_SECONDS = 30
@@ -54,6 +56,8 @@ def mirror_url(relative):
 def source_order(language=None):
     # 'auto' (follow the system) and nothing both mean the system's language.
     language = (default_language() if language is None or str(language).strip().lower() in ('', 'auto') else language).lower()
+    if not MIRROR_BASE:
+        return ('github',)
     # Windows names its locales in words ('Chinese (Simplified)_China'), not 'zh_CN'.
     return ('mirror', 'github') if language.startswith(('zh', 'chinese')) else ('github', 'mirror')
 
@@ -643,6 +647,10 @@ def latest_release(token='', *, channel=CHANNEL, track='stable', language=None, 
     """
     if channel not in CHANNELS or track not in TRACKS:
         raise ValueError('Unknown launcher update channel or track')
+    if not _product('updates'):
+        # A build without its own signed releases yet (product.json updates: false) never takes upstream's.
+        raise ValueError('Automatic updates are off in %s; download new versions from https://github.com/%s/releases'
+                         % (_product('name'), REPOSITORY))
     def failed(name, error, seconds):
         if on_failure is not None:
             try:
