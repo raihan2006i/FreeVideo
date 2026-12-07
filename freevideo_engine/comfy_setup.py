@@ -361,6 +361,15 @@ class Setup:
                     raise ValueError('Choose the LTX-2.3 model folder')
                 windows_names.check(folder)
                 arguments += ['--ltx-model', str(resolved(Path(folder).expanduser()))]
+            if value.get('ltx_picture') is True:
+                # The picture model for character cards (FLUX.2 [klein] 4B); a found copy is brought in and hash-checked.
+                arguments.append('--ltx-picture')
+                source = value.get('ltx_picture_from')
+                if source:
+                    if not isinstance(source, str) or len(source) > 4096:
+                        raise ValueError('Choose the FLUX.2 [klein] 4B folder')
+                    windows_names.check(source)
+                    arguments += ['--ltx-picture-from', str(resolved(Path(source).expanduser()))]
         self.selection = dict(root=str(root), arguments=arguments)
         self.plan = None
         self.state = dict(status='running', action='plan', libraries=libraries)

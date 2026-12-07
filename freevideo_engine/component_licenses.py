@@ -153,6 +153,10 @@ def named(url):
     from urllib.parse import urlsplit
     if url.startswith('https://huggingface.co/depth-anything/Depth-Anything-V2-Small/'):
         return depth_license()
+    if url.startswith('https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/'):
+        # LTX-2.3 mode's picture model for character cards.
+        return row('flux2-klein', ('FLUX.2 [klein] 4B (Black Forest Labs)', 'FLUX.2 [klein] 4B（Black Forest Labs）'),
+                   ('Apache License 2.0', 'Apache 许可证 2.0'), url)
     if url.startswith('https://huggingface.co/Lightricks/'):
         # LTX-2.3 mode's video model.
         return row('ltx23', ('LTX-2.3 (Lightricks)', 'LTX-2.3（Lightricks）'),

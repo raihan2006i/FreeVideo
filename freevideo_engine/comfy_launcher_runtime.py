@@ -1323,6 +1323,8 @@ class Controller:
                 **({'download_list': True} if checked else {}), **({'only': values['only']} if values.get('only') in ('image', 'ltx') else {}),
                 # LTX-2.3 mode: its own plan (bootstrap --only ltx), reusing a found LTX-2.3 folder.
                 **({'ltx_model': values['ltx_model']} if values.get('only') == 'ltx' and values.get('ltx_model') else {}),
+                **({'ltx_picture': True, 'ltx_picture_from': values.get('ltx_picture_from') or ''}
+                   if values.get('only') == 'ltx' and values.get('ltx_picture') else {}),
                 frontend=dict(root=descriptor['root'], separate=descriptor['separate'], download=fresh,
                               repair_python=host['python'] if repair_comfy else None)))
             row = self._wait_setup()

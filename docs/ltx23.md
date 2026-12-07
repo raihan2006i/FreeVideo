@@ -235,7 +235,17 @@ still wins). From a terminal the same is:
 
 ```
 setup.cmd --only ltx [--ltx-model <existing LTX-2.3-Distilled-Diffusers folder>]
+          [--ltx-picture [--ltx-picture-from <existing FLUX.2 [klein] 4B folder>]]
 ```
+
+**Picture model and LoRAs in setup** (`freevideo_engine/ltx_extras.py`). The model step offers **Picture model for
+character cards · FLUX.2 [klein] 4B** (Apache-2.0, about 15 GB), ticked by default. A copy in a "Reuse models" folder
+(the folder itself, `flux2-klein-4b`, or an installation's `models/[vdn/]image_gen/flux2-klein-4b`) is hard-linked on the
+same disk or copied, then every file is SHA-256 checked and only missing or different files are downloaded. Unticked,
+the Images page installs it later. LoRAs are never downloaded: `.safetensors` files in an `ltx23` LoRA folder inside a
+reuse folder (`ltx23`, `loras/ltx23`, `ComfyUI/models/loras/ltx23`) are copied into the new ComfyUI's `loras/ltx23` when
+FreeVideo first opens, only those whose headers fit LTX-2.3; a file of the same name already there is left alone. Only
+these fixed places are looked at, so a large folder costs nothing to add.
 
 Setup still fetches VDN's and the H3 text encoder's source code (no weights): VDN brings the patched Diffusers the
 picture models (MOSS-Image, FLUX.2 [klein]) run on.

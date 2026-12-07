@@ -257,7 +257,10 @@ class Session:
                          separate=False, repair=False, new_comfy=True, offline_runtime='', offline_models=[],
                          imported_archives=[], kept_archives=[], sampling_caches=not saved.get('installation'),
                          image_model=False, prompt_model=False, prompt_hint_dismissed=False,
-                         install_model='ltx' if ltx_only() else 'video')
+                         install_model='ltx' if ltx_only() else 'video',
+                         # LTX-2.3 mode: the picture model for character cards in setup (ltx_extras), and the LoRAs found in
+                         # the reuse folders still to copy into ComfyUI once it exists.
+                         ltx_picture=True, ltx_lora_copy=False)
         self.form['lan_access'] = False
         self.form.update({k: v for k, v in saved.items() if k in self.form})
         if ltx_only():
@@ -516,7 +519,8 @@ class Session:
             found = windows_names.refused(value)
             if found:
                 raise ValueError(self.folder_name_problem(found))
-        if key in ('separate', 'repair', 'new_comfy', 'sampling_caches', 'lan_access', 'image_model', 'prompt_model', 'prompt_hint_dismissed'):
+        if key in ('separate', 'repair', 'new_comfy', 'sampling_caches', 'lan_access', 'image_model', 'prompt_model', 'prompt_hint_dismissed',
+                   'ltx_picture'):
             value = bool(value)
         if key == 'url':
             try:
@@ -834,6 +838,53 @@ class Session:
                     detail=self.t(*shown), done=total if ready else 0, total=total, found=total - download,
                     download=download, rate='')
 
+    def ltx_extra_rows(self, row, ready):
+        """The picture model and found LoRAs in LTX-2.3 mode's plan (ltx_extras)."""
+        rows = []
+        picture = ((row.get('plan') or {}).get('ltx') or {}).get('picture')
+        if picture:
+            total, download = int(picture['total_bytes']), int(picture['download_bytes'])
+            if ready or picture.get('ready'):
+                shown = ('Ready', '已就绪')
+            elif picture.get('reuse_bytes') and not download:
+                shown = ('Your copy is used; every file is hash-checked', '使用你已有的副本，每个文件都会校验')
+            elif picture.get('reuse_bytes'):
+                shown = ('Part from your copy, the rest downloaded', '部分来自已有副本，其余下载')
+            else:
+                shown = ('Download needed', '需要下载')
+            rows.append(dict(id='picture', title=self.t('Picture model · FLUX.2 [klein] 4B', '图片模型 · FLUX.2 [klein] 4B'),
+                             state='ready' if ready else 'pending' if download else 'waiting', links=False,
+                             detail=self.t(*shown), done=total if ready else 0, total=total, found=total - download,
+                             download=download, rate=''))
+        if self.ltx_choice() and not ready and row.get('status') == 'review':
+            from .ltx_extras import lora_files
+            found = lora_files(self.form.get('model_dirs') or [])
+            if found:
+                total = sum(item['bytes'] for item in found)
+                rows.append(dict(id='loras', title=self.t('LTX-2.3 LoRAs · %d found', 'LTX-2.3 LoRA · 找到 %d 个') % len(found),
+                                 state='waiting', links=False, done=0, total=total, found=total, download=0, rate='',
+                                 detail=self.t('Copied into ComfyUI after setup if they fit LTX-2.3; nothing is downloaded',
+                                               '安装后复制到 ComfyUI（仅适配 LTX-2.3 的）；不下载')))
+        return rows
+
+    def copy_ltx_loras(self):
+        """Once the new LTX-2.3 installation opens: copy the LoRAs found in the reuse folders into ComfyUI (ltx_extras)."""
+        if not self.form.get('ltx_lora_copy') or self.controller.state.get('status') != 'open' or self.controller.busy:
+            return
+        selection = self.controller.selection or {}
+        self.form['ltx_lora_copy'] = False
+        self.persist()
+        try:
+            from .ltx_extras import copy_loras, lora_files
+            machine = json.loads((Path(selection['engine']) / 'machine.json').read_text(encoding='utf-8'))
+            if not ltx_installation(machine):
+                return
+            found = lora_files(self.form.get('model_dirs') or [])
+            if found:
+                self.ltx_lora_result = copy_loras(found, selection['root'], machine['ltx_model'])
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.ltx_lora_result = dict(copied=[], present=[], skipped=[], error=str(error))
+
     def setup_values(self, form=None, **extra):
         """Only the visible automatic-setup option can request every quality level."""
         form = self.form if form is None else form
@@ -848,6 +899,12 @@ class Session:
             found = ltx_folder(form.get('model_dirs') or [])
             if found:
                 values['ltx_model'] = found
+            from .ltx_extras import klein_folder, lora_files
+            values['ltx_picture'] = form.get('ltx_picture') is not False
+            picture = klein_folder(form.get('model_dirs') or []) if values['ltx_picture'] else None
+            if picture:
+                values['ltx_picture_from'] = picture
+            values['ltx_loras'] = lora_files(form.get('model_dirs') or [])
             return values
         if self.image_only_choice(form):
             # MiniMax H3 Image alone: an automatic download of the engine and the image model, nothing of the video model.
@@ -1081,6 +1138,9 @@ class Session:
         elif self.page == 'progress' and state == 'review':
             if not accepted or self.controller.state.get('errors'):
                 raise ValueError(self.t('Accept the reviewed installation plan to continue.', '请先同意本次安装计划及许可证。'))
+            if self.ltx_choice() and (self.controller.state.get('plan') or {}).get('only') == 'ltx':
+                from .ltx_extras import lora_files
+                self.form['ltx_lora_copy'] = bool(lora_files(self.form.get('model_dirs') or []))
             self.controller.run('install', True)
         elif state in ('open', 'restart-required') and not self.adding_video():
             self.controller.run('connect')
@@ -2587,6 +2647,7 @@ class Session:
                 self.page, self.offline_review_page = self.offline_review_page, None
 
         self.start_image_model_after_install()
+        self.copy_ltx_loras()
         row = self.controller.state
         busy = self.controller.busy
         selection = getattr(self.controller, 'selection', None)
@@ -3127,7 +3188,7 @@ class Session:
             speed = 0
         h3 = self.image_pack_view('h3-image')
         if self.ltx_choice():
-            models, h3 = [self.ltx_model_row(row, ready, review)], dict(h3, visible=False)
+            models, h3 = [self.ltx_model_row(row, ready, review), *self.ltx_extra_rows(row, ready)], dict(h3, visible=False)
         if h3['visible'] and sys.platform != 'darwin' and 'h3-image' not in by_id:
             models.append(dict(id='h3-image', title=h3['title'], state=h3['state'], detail=h3['detail'],
                                done=h3['downloaded_bytes'], total=h3['total_bytes'], found=h3['verified_bytes'],

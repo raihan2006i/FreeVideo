@@ -862,6 +862,17 @@ ApplicationWindow {
                             onClicked: backend.edit("install_model", "ltx")
                         }
                     }
+                    // LTX-2.3 mode: the picture model for character cards, installed with the video model (ltx_extras).
+                    FCard {
+                        objectName: "ltxPictureCard"; visible: !!s.ltx_only; Layout.fillWidth: true; padding: 20; spacing: 6
+                        FCheck {
+                            objectName: "ltxPicture"; Layout.fillWidth: true
+                            text: t("Picture model for character cards · FLUX.2 [klein] 4B · about 15 GB", "角色卡图片模型 · FLUX.2 [klein] 4B · 约 15 GB")
+                            checked: s.form.ltx_picture !== false; enabled: !s.busy
+                            onToggled: backend.edit("ltx_picture", checked)
+                        }
+                        FText { text: t("Draws character cards and their first frames. A copy in a reuse folder is used; it can also be added later on the Images page.", "绘制角色卡及其首帧。复用文件夹里的副本会被使用；也可以以后在“图片”页添加。"); color: theme.muted; font.pixelSize: theme.micro; Layout.fillWidth: true }
+                    }
                     FCard {
                         objectName: "modelLibraries"; visible: !s.image_only; Layout.fillWidth: true; padding: 20; spacing: 10
                         RowLayout {

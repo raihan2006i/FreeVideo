@@ -1801,3 +1801,42 @@ class LauncherLtxPlan(unittest.TestCase):
         from freevideo_engine.component_licenses import named
         value = named('https://huggingface.co/Lightricks/LTX-2.3/blob/main/LICENSE')
         self.assertEqual(value['license'][0], 'LTX-2 Community License')
+
+
+class LtxExtras(unittest.TestCase):
+    """Setup's picture model and LoRA reuse for LTX-2.3 mode (ltx_extras)."""
+
+    def test_klein_found_only_with_matching_sizes(self):
+        import tempfile
+        from unittest import mock
+        from freevideo_engine import ltx_extras
+        rows = [dict(file='flux2-klein-4b/model_index.json', bytes=3), dict(file='flux2-klein-4b/vae/w.safetensors', bytes=5)]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(ltx_extras, '_rows', return_value=rows):
+            klein = Path(folder) / 'engine' / 'models' / 'image_gen' / 'flux2-klein-4b'
+            (klein / 'vae').mkdir(parents=True)
+            (klein / 'model_index.json').write_bytes(b'abc')
+            (klein / 'vae' / 'w.safetensors').write_bytes(b'1234')
+            self.assertIsNone(ltx_extras.klein_folder([folder]))       # a size differs
+            (klein / 'vae' / 'w.safetensors').write_bytes(b'12345')
+            self.assertEqual(Path(ltx_extras.klein_folder([folder])), klein.resolve())
+
+    def test_loras_only_from_ltx23_folders(self):
+        import tempfile
+        from freevideo_engine import ltx_extras
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'other.safetensors').write_bytes(b'x')
+            ltx = Path(folder) / 'ComfyUI' / 'models' / 'loras' / 'ltx23'
+            ltx.mkdir(parents=True)
+            (ltx / 'dolly.safetensors').write_bytes(b'x' * 10)
+            (ltx / 'notes.txt').write_bytes(b'x')
+            self.assertEqual([f['name'] for f in ltx_extras.lora_files([folder])], ['dolly.safetensors'])
+
+    def test_setup_arguments(self):
+        source = (Path(__file__).resolve().parents[2] / 'freevideo_engine' / 'comfy_setup.py').read_text(encoding='utf-8')
+        self.assertIn("arguments.append('--ltx-picture')", source)
+        self.assertIn("'--ltx-picture-from'", source)
+
+    def test_klein_licence_named(self):
+        from freevideo_engine.component_licenses import named
+        from freevideo_engine.ltx_extras import KLEIN_LICENSE
+        self.assertEqual(named(KLEIN_LICENSE)['license'][0], 'Apache License 2.0')

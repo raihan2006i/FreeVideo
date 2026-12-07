@@ -325,9 +325,15 @@ def ltx_plan(args, root, model_dir, saved, errors, *, mac_target=False, arm64=Fa
     model = Path(named).expanduser().resolve() if named else Path(model_dir).parent / 'ltx23' / MODEL_FOLDER
     found = ltx_pack.status(model)
     spec = ltx_pack.catalog()
+    picture = None
+    if getattr(args, 'ltx_picture', False):
+        # The picture model for character cards (ltx_extras): a found copy is brought in, the rest downloaded.
+        from .ltx_extras import picture_plan
+        source = getattr(args, 'ltx_picture_from', None)
+        picture = picture_plan(model_dir, str(Path(source).expanduser().resolve()) if source else None)
     return dict(model=str(model), existing=bool(named), repo=spec['repo'], revision=spec['revision'],
                 total_bytes=found['total_bytes'], download_bytes=found['missing_bytes'],
-                check_files=len(found['unchecked']), python=str(Path(root) / 'envs' / 'ltx'))
+                check_files=len(found['unchecked']), python=str(Path(root) / 'envs' / 'ltx'), picture=picture)
 
 
 def environment_allowance_gib(dependencies, *, mac, layout, python_version, linux=False):
@@ -963,6 +969,12 @@ def plan(args, *, local_progress=None, stage=None):
         device = existing_parent(Path(ltx['model']))
         entry = groups.setdefault(str(device), {'path': str(device), 'needed_bytes': 0, 'free_bytes': disk_space.free_bytes(device)})
         entry['needed_bytes'] += ltx['download_bytes']
+        if ltx.get('picture'):
+            # klein's download, and its found copy when that is on another disk (a copy, not a link).
+            picture = ltx['picture']
+            device = existing_parent(Path(model_dir))
+            entry = groups.setdefault(str(device), {'path': str(device), 'needed_bytes': 0, 'free_bytes': disk_space.free_bytes(device)})
+            entry['needed_bytes'] += picture['download_bytes'] + picture['reuse_bytes']
         extra += LTX_ENVIRONMENT_GIB
     frontend = None
     if getattr(args, 'frontend_root', None):
@@ -1066,7 +1078,8 @@ def plan(args, *, local_progress=None, stage=None):
             'rebuild_sage': getattr(args, 'rebuild_sage', False),
             'only': 'image' if only_image else 'ltx' if only_ltx else 'all', 'image_group': image_group,
             **({'ltx': ltx} if ltx else {}),
-            'model_download_bytes': (image_download if only_image else ltx['download_bytes'] if ltx else
+            'model_download_bytes': (image_download if only_image else
+                                     ltx['download_bytes'] + (ltx.get('picture') or {}).get('download_bytes', 0) if ltx else
                                      sum(r['bytes'] for r in files) - present - (local_reuse or {}).get('reused_bytes', 0)),
             'package_download_bytes': package_download_bytes,
             'existing_model_bytes_size_matched': present, 'disks': disk_plan['disks'],
@@ -1091,6 +1104,9 @@ def plan(args, *, local_progress=None, stage=None):
                           'Install verified Windows Triton / Sage2 wheels' if windows_target else 'Install a local CUDA compiler and build Sage2 for the detected GPU only',
                           'Execute small kernel probes and save machine configuration (LTX-2.3 mode)']
         value['licenses'] = [LTX_LICENSE, 'https://docs.nvidia.com/cuda/eula/index.html']
+        if ltx.get('picture'):
+            value['steps'].insert(2, 'Bring in or download and verify FLUX.2 [klein] 4B, the picture model for character cards')
+            value['licenses'].insert(1, ltx['picture']['license'])
         # No MiniMax H3 model is prepared, reused or tidied: the review says what LTX-2.3 gets instead.
         value.update(prepared_model=None, reuse_cache=None, model_source='ltx',
                      model_source_reason='LTX-2.3 Distilled, the open model, used as downloaded',
@@ -1137,6 +1153,13 @@ def display(value, ui=None, *, verbose=False):
         ltx = value['ltx']
         rows.append(('Video model', 'LTX-2.3 Distilled (open model, LTX-2 Community License) · ' +
                      ('existing folder, every file hash-checked: ' if ltx['existing'] else 'downloaded to ') + ltx['model']))
+        if ltx.get('picture'):
+            picture = ltx['picture']
+            rows.append(('Picture model', 'FLUX.2 [klein] 4B (Apache-2.0) · ' + (
+                'already installed' if picture['ready'] else '~%.1f GiB from %s, every file hash-checked' % (
+                    picture['reuse_bytes'] / GiB, picture['source']) + (
+                    ' · ~%.1f GiB to download' % (picture['download_bytes'] / GiB) if picture['download_bytes'] else '')
+                if picture['reuse_bytes'] else '~%.1f GiB to download' % (picture['download_bytes'] / GiB))))
         rows.append(('MiniMax H3', 'Not installed; no MiniMax H3 / VDN file is downloaded'))
     if value.get('package_download_bytes'):
         rows.append(('Package download', '~%.1f GiB to replace changed PyTorch files' % (value['package_download_bytes']/GiB)))
@@ -1199,7 +1222,8 @@ def display(value, ui=None, *, verbose=False):
                  + (' · compare proxy / direct' if networking.get('proxy_configured') or networking.get('git_proxy_configured') else '')))
     ui.panel('FreeVideo / ' + h['system'] + ' setup', rows)
     ui.write('Space and memory are estimates. Setup checks your GPU before marking it ready.\n')
-    ui.write('Model / toolkit licenses: LTX-2 Community License (LTX-2.3), NVIDIA CUDA.\n' if value.get('ltx') else
+    ui.write(('Model / toolkit licenses: LTX-2 Community License (LTX-2.3), %sNVIDIA CUDA.\n' % (
+                 'Apache-2.0 (FLUX.2 [klein] 4B), ' if value['ltx'].get('picture') else '')) if value.get('ltx') else
              'Model licenses: MiniMax H3, H3 text encoder.\n' if value.get('device_backend') == 'mps' else
              'Model / toolkit licenses: MiniMax H3, H3 text encoder, NVIDIA CUDA.\n')
     ui.write('Use --verbose for full details and license links, or enter d at confirmation.\n')
@@ -1982,6 +2006,8 @@ class Installer:
             # LTX-2.3 mode: its weights (ltx_pack) and its packages; nothing of MiniMax H3's models.
             from .environments import LTX_PACKAGES
             task('models', self.install_ltx, ('runtime',))
+            if self.plan['ltx'].get('picture'):
+                task('picture-model', self.install_ltx_picture, ('models',))
             task('ltx-packages', lambda: self.packages('ltx-packages', self.repairing(
                 [uv, 'pip', 'install', '--python', pythons['ltx'], *LTX_PACKAGES, '-c', constraints_file('ltx', self.system)],
                 pythons['ltx'], 'ltx')), ('ltx-torch',), ('environment:ltx',))
@@ -2087,6 +2113,30 @@ class Installer:
             raise
         self.ui.end(key, detail='Verified and ready')
         self.write_encoder_paths()
+
+    def install_ltx_picture(self):
+        """FLUX.2 [klein] 4B for LTX-2.3 mode's character cards (ltx_extras): a found copy first, then hash-checked."""
+        from .ltx_extras import install_picture
+        key = 'picture-model'
+        self.ui.begin(key, 'Picture model', detail='Bring in, download and verify FLUX.2 [klein] 4B')
+        def progress(value):
+            done, total = value.get('done') or 0, value.get('total') or 0
+            verify = value.get('phase') == 'verify'
+            if not total:
+                return
+            self.ui.update(key, done=done, total=total, unit='bytes', activity='verify' if verify else 'download',
+                           name='FLUX.2 [klein] 4B', detail=('Checking %.1f GiB / %.1f GiB' if verify else '%.1f GiB / %.1f GiB')
+                           % (done / 2**30, total / 2**30))
+        def check():
+            if self.cancel.is_set():
+                raise RuntimeError('Installation cancelled; partial download retained.')
+        picture = self.plan['ltx']['picture']
+        try:
+            install_picture(Path(self.plan['model_dir']), picture.get('source'), progress, check, engine_root=SOURCE)
+        except BaseException:
+            self.ui.end(key, success=False)
+            raise
+        self.ui.end(key, detail='Verified and ready')
 
     def write_encoder_paths(self):
         """The text-encoder folder map the shared encoder reads; a video model install writes it with its files."""
@@ -2940,6 +2990,11 @@ def run_main(argv, shown):
                              'MiniMax H3; no H3 / VDN file is downloaded')
     parser.add_argument('--ltx-model', type=Path,
                         help='With --only ltx: an existing LTX-2.3 Distilled (diffusers) folder, checked and used where it is')
+    parser.add_argument('--ltx-picture', action='store_true',
+                        help='With --only ltx: also install the picture model for character cards, FLUX.2 [klein] 4B '
+                             '(Apache-2.0, about 15 GiB)')
+    parser.add_argument('--ltx-picture-from', type=Path,
+                        help='With --ltx-picture: an existing FLUX.2 [klein] 4B folder whose files are brought in and hash-checked')
     parser.add_argument('--image-model', action='store_true',
                         help='After setup, also download the optional image generation model (about 16 GiB). '
                              'A failure here does not fail setup; the launcher can download it later')
