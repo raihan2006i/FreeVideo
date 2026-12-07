@@ -8,6 +8,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import tempfile
 import unittest
 from unittest import mock
 
@@ -350,14 +351,21 @@ class Cards(unittest.TestCase):
         from freevideo_engine.ltx_prompt import flatten
         text = (self.definitions() + ' setting: Harbour cafe: tables by the water. <Picture 4> shows the place.'
                 ' prop: Red umbrella. <Picture 5> shows the object.\n\n<Subject 1> waves at <Subject 2> in the Harbour cafe.')
-        self.assertEqual(flatten(text), 'Maya: a woman with short red hair. Harbour cafe: tables by the water. Red umbrella. '
-                                        'Maya waves at Leo in the Harbour cafe.')
+        # The action first, then how people, places and things look (LTX-2.3 reads the main action best first).
+        self.assertEqual(flatten(text), 'Maya waves at Leo in the Harbour cafe. Maya: a woman with short red hair. '
+                                        'Harbour cafe: tables by the water. Red umbrella.')
 
     def test_sectioned_prompt(self):
         from freevideo_engine.ltx_prompt import flatten
         text = (self.definitions() + '\ndetailed_description: [Shot 1] At 0:00, <Subject 1> laughs.\n'
                 'overall_soundscape: gulls and waves.')
-        self.assertEqual(flatten(text), 'Maya: a woman with short red hair. Maya laughs. Sound: Gulls and waves.')
+        self.assertEqual(flatten(text), 'Maya laughs. Maya: a woman with short red hair. Sound: Gulls and waves.')
+
+    def test_mention_spaces_tidied(self):
+        from freevideo_engine.ltx_prompt import flatten
+        self.assertEqual(flatten('Mia sits in Harbour Cafe , then smiles . Rain falls.'),
+                         'Mia sits in Harbour Cafe, then smiles. Rain falls.')
+        self.assertTrue(flatten('He waits ... then waves.').startswith('He waits ... '))  # an ellipsis keeps its space
 
     def test_plain_prompts_unchanged(self):
         from freevideo_engine import ltx_cast
@@ -386,8 +394,8 @@ class Cards(unittest.TestCase):
             parts = restore(['Sam walks along a beach.', 'Continuing from the previous moment. Sam smiles.'])
             from freevideo_engine.ltx_prompt import flatten
             self.assertEqual([flatten(part) for part in parts],
-                             ['Sam: a man in a navy blazer. Sam walks along a beach.',
-                              'Sam: a man in a navy blazer. Continuing from the previous moment. Sam smiles.'])
+                             ['Sam walks along a beach. Sam: a man in a navy blazer.',
+                              'Continuing from the previous moment. Sam: a man in a navy blazer. Sam smiles.'])
             self.assertIsNone(restore(None))
             plain = dict(text='A fox in snow.', seconds=[9., 5.])
             self.assertIs(without_cards(plain)[0], plain)
@@ -408,7 +416,7 @@ class Cards(unittest.TestCase):
             resolved = drama.cast_references(play, autopilot_shot(shot), cards)
             self.assertEqual(resolved['references'], [])
             self.assertEqual(flatten(drama.with_cast(text, resolved)),
-                             'Sam: a man in a navy blazer. Sam walks. Sound: Waves.')
+                             'Sam walks. Sam: a man in a navy blazer. Sound: Waves.')
             self.assertNotIn('first', shot)  # the shot itself is not changed
         with environment({}):  # H3 mode: the card's picture is a reference, as before
             self.assertIs(autopilot_shot(shot), shot)
@@ -751,7 +759,11 @@ class NoH3Weights(unittest.TestCase):
                # LTX's own catalog (ltx_pack.json; LtxSetup checks it names no H3 / VDN file).
                'ltx_pack', 'network', 'disk_space', 'depth_reference', 'image_gen.image_pack',
                # The installation folder, where ltx_devices keeps the second card chosen in Settings (standard library only).
-               'system'}
+               'system',
+               # LTX's own time estimate, for the page's percent (ltx_bridge.LtxProgress).
+               'ltx_capabilities',
+               # Only its file name: klein's opening frame is shown as the page's frame preview.
+               'frame_preview'}
     MODULES = ('ltx_bridge.py', 'ltx_generate.py', 'ltx_geometry.py', 'ltx_capabilities.py', 'ltx_prompt.py',
                'ltx_worker.py', 'ltx_devices.py', 'ltx_resident.py', 'ltx_provision.py', 'ltx_lora.py', 'ltx_cast.py',
                'ltx_card_frame.py', 'ltx_pack.py')
@@ -982,6 +994,119 @@ class Klein(unittest.TestCase):
         self.assertEqual(result['stopped'], ['pic1.jpg', '', ''])
         self.assertEqual(result['after'], ['pic1.jpg', 'pic3.jpg', 'pic4.jpg'])
         self.assertEqual((result['sent'], result['discarded']), (4, []))
+
+
+class WarmLease(unittest.TestCase):
+    """The LTX warm-up starts no worker while the picture worker (or anything else) holds engine.lock."""
+
+    def test_lease_taken(self):
+        import tempfile
+        from freevideo_engine.locking import runtime_lock
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'engine.lock'
+            self.assertFalse(ltx_bridge.lease_taken(path))
+            with runtime_lock(path, inherit=False):
+                self.assertTrue(ltx_bridge.lease_taken(path))
+            self.assertFalse(ltx_bridge.lease_taken(path))
+
+    def test_warm_skips_while_held(self):
+        from freevideo_engine import ltx_resident
+        setup = ('root', {}, 'python', 'model', {'FREEVIDEO_LOCK_PATH': 'x'}, None)
+        with mock.patch.object(ltx_bridge, 'worker_setup', return_value=setup),                 mock.patch.object(ltx_bridge, 'lease_taken', return_value=True),                 mock.patch.object(ltx_resident, 'keep_seconds', return_value=600),                 mock.patch.object(ltx_resident.KEPT, 'alive', return_value=False),                 mock.patch.object(ltx_resident.KEPT, 'preload') as preload:
+            self.assertEqual(ltx_bridge.warm(), dict(warm='skipped', reason='lease_busy'))
+        preload.assert_not_called()
+
+
+class StillProps(unittest.TestCase):
+    """klein's opening still: objects the shot never names are dropped; a prop card the form left out is placed."""
+    SHOT = 'Anna sits at a table in Harbour Cafe, then opens her Yellow Umbrella as rain begins to fall.'
+
+    def form(self, things='an espresso cup on a saucer on the table', holds='nothing'):
+        return {'place': 'Harbour Cafe table', 'things': things, 'others': 'nobody',
+                'people': [{'name': 'Anna', 'pose': 'sitting', 'left hand': 'on the table', 'right hand': 'at the side',
+                            'holds': holds}]}
+
+    def test_unnamed_thing_dropped_and_prop_placed(self):
+        from freevideo_engine.ltx_card_frame import still_sentence
+        text = still_sentence(self.form(), shot=self.SHOT, props=['Yellow Umbrella'])
+        self.assertNotIn('espresso', text)
+        self.assertIn('Anna: sitting, left hand on the table, the two hands apart, holding the Yellow Umbrella, '
+                      'not yet opened or used.', text)
+        self.assertNotIn('at the side', text)
+
+    def test_prop_on_the_table_when_hands_are_not_free(self):
+        from freevideo_engine.ltx_card_frame import still_sentence
+        busy = still_sentence(self.form(holds='a phone'), shot=self.SHOT, props=['Yellow Umbrella'])
+        self.assertIn('In the scene: the Yellow Umbrella lying on the table, not yet opened or used.', busy)
+        two = self.form()
+        two['place'] = 'a beach'
+        two['people'].append({'name': 'Tom', 'pose': 'standing', 'holds': 'nothing'})
+        text = still_sentence(two, shot='Anna and Tom walk on a beach; she opens her Yellow Umbrella.',
+                              props=['Yellow Umbrella'])
+        self.assertIn('the Yellow Umbrella lying nearby', text)
+
+    def test_prop_already_there_not_added_twice(self):
+        from freevideo_engine.ltx_card_frame import still_sentence
+        text = still_sentence(self.form('a closed yellow umbrella leaning on the chair'), shot=self.SHOT,
+                              props=['Yellow Umbrella'])
+        self.assertIn('a closed yellow umbrella leaning on the chair', text)
+        self.assertNotIn('not yet opened', text)
+        held = still_sentence(self.form('', holds='the yellow umbrella, closed'), shot=self.SHOT, props=['Yellow Umbrella'])
+        self.assertNotIn('not yet opened', held)
+
+    def test_without_shot_as_before(self):
+        from freevideo_engine.ltx_card_frame import still_sentence
+        self.assertIn('an espresso cup on a saucer on the table', still_sentence(self.form()))
+
+
+class LtxPagePercent(unittest.TestCase):
+    """The top bar's percent in LTX-2.3 mode: it was 0% to the end (no overall fraction in the messages)."""
+
+    def test_rises_through_the_run(self):
+        now = [0.]
+        shape = lg.geometry(seconds=5)
+        bar = ltx_bridge.LtxProgress(shape, 8, clock=lambda: now[0])
+        seen = []
+
+        def at(seconds, **message):
+            now[0] = seconds
+            value = bar.annotate(message)['overall']
+            seen.append(value['fraction'])
+            return value
+
+        at(1, label='Preparing video')
+        bar.configure(card_frame=True)
+        at(60, label='Drawing the first frame from the cards (FLUX.2 [klein])')
+        at(200, label='Loading video model')
+        for step in range(9):
+            at(260 + 15 * step, timing_phase='sampling', done=step, total=8)
+        late = at(400, label='Decoding the video and its sound')
+        self.assertEqual(seen, sorted(seen))  # never goes back
+        self.assertTrue(0 < seen[0] < seen[1] < .99 and seen[-1] < 1)
+        self.assertGreater(seen[-2], .8)
+        self.assertGreaterEqual(late['remaining_seconds'], 2)
+        self.assertEqual(at(420, phase='complete')['fraction'], 1.)
+
+
+class OpeningFramePreview(unittest.TestCase):
+    """klein's opening frame is shown in the player while the video is made (the page's frame preview)."""
+
+    def test_written_as_one_frame_strip(self):
+        from PIL import Image
+        from freevideo_engine.comfy_bridge import preview_state
+        from freevideo_engine.comfy_progress import REPORTS
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            Image.new('RGB', (1280, 720), (200, 180, 40)).save(run / 'card-first-frame.png')
+            shown = ltx_bridge.opening_preview(run / 'card-first-frame.png', run, 8)
+            self.assertEqual(preview_state(dict(shown)), shown)  # what the page accepts
+            self.assertEqual((shown['frames'], shown['frame_width'], shown['frame_height']), (1, 640, 360))
+            token = REPORTS.register(run / 'video.mp4')
+            self.assertEqual(REPORTS.preview(token)[:2], bytes([0xFF, 0xD8]))  # a JPEG, served by /freevideo/frame-preview
+
+    def test_missing_picture_gives_none(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertIsNone(ltx_bridge.opening_preview(Path(folder) / 'none.png', folder, 8))
 
 if __name__ == '__main__':
     unittest.main()

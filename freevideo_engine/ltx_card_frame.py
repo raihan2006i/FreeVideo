@@ -172,7 +172,7 @@ def picture_words(prompt, cards=True):
     if not cards:
         from .ltx_cast import plain
         prompt = plain(prompt or '')[1]
-    text = re.split(r'\s(?:Sound|Music):', ' ' + flatten(prompt))[0].strip()
+    text = re.split(r'\s(?:Sound|Music):', ' ' + flatten(prompt, cards_first=True))[0].strip()
     # Sentences about sound ("Sound of rain.") say nothing a picture can show.
     return ' '.join(sentence for sentence in re.split(r'(?<=[.!?])\s+', text)
                     if not re.match(r'(?:sounds?|music|audio)\b', sentence, re.I))
@@ -220,22 +220,53 @@ def _same_thing(words, thing):
     return bool(main(thing)) and bool(main(words) & main(thing))
 
 
-def still_sentence(form, described=None):
+def _words(text):
+    return {word for word in re.findall(r'[a-z]+', (text or '').lower()) if len(word) > 2 and word not in LITTLE}
+
+
+def _in_shot(thing, shot):
+    """Whether the shot names the object `thing` ("an espresso cup on a saucer" is not in a shot about an umbrella)."""
+    main = re.split(r'\s(?:on|in|at|by|beside|near|under|next to)\s', ' %s ' % thing.lower())[0]
+    return bool(_words(main) & _words(shot))
+
+
+def still_sentence(form, described=None, shot=None, props=()):
     """klein's sentence for the opening still, from the text encoder's form; '' when the form is not usable. Each
     person is named once, with their card's description (`described`, {name: words}) beside their pose: named twice
-    ("Photo Test: a young man ... Photo Test: sitting ...") klein drew two of him."""
+    ("Photo Test: a young man ... Photo Test: sitting ...") klein drew two of him.
+
+    With the `shot`, things it never names are left out: the form's own example ("an espresso cup on a saucer on the
+    table") was copied into a shot about an umbrella, and klein drew the cup. Each prop card in `props` that the form
+    left out goes in the hands of the shot's one person, not yet used: "then opens her umbrella" gave a form with no
+    umbrella in it, so the prop card's picture never reached the frame and the video made up an umbrella of its own.
+    Put near her instead, it was drawn as an open parasol behind her ("close at hand, not yet in use") or as two
+    umbrellas on the ground ("lying within reach"), and in the video it flew to her hand. With nobody whose hands are
+    free it lies on the table, or nearby."""
     described = {name.lower(): words for name, words in (described or {}).items()}
     if not isinstance(form, dict) or not isinstance(form.get('people'), list) or not form['people']:
         return ''
     parts, names = [], []
-    people = [person for person in form['people'][:6] if isinstance(person, dict) and _phrase(person.get('name'))]
+    people = [dict(person) for person in form['people'][:6] if isinstance(person, dict) and _phrase(person.get('name'))]
     held = [_phrase(person.get('holds')) for person in people]
     held = [thing for thing in held if thing.lower() not in NOTHING]
     place, things = _phrase(form.get('place')), _phrase(form.get('things'), 300)
     # A thing someone holds is named once, in their hands: "a cup of tea on the table" beside "holding a cup of tea"
     # drew a cup on the table and another in her hand.
-    things = ', '.join(item for item in re.split(r',\s*|;\s*|\s+and\s+(?=an?\b|the\b)', things)
-                       if item.strip() and not any(_same_thing(item, thing) for thing in held))
+    things = [item for item in re.split(r',\s*|;\s*|\s+and\s+(?=an?\b|the\b)', things)
+              if item.strip() and not any(_same_thing(item, thing) for thing in held)
+              and (shot is None or _in_shot(item, shot))]
+    for prop in props or ():
+        if not prop or any(_words(prop) <= _words(item) for item in things + held):
+            continue
+        free = [person for person in people if _phrase(person.get('holds')).lower() in NOTHING]
+        if len(people) == 1 and free:
+            free[0]['holds'] = 'the %s, not yet opened or used' % prop
+            free[0]['right hand'] = 'holding it'  # not "at the side" as well: said once, after the hands
+            held.append(free[0]['holds'])
+        else:
+            table = re.search(r'\btables?\b', ' '.join((place, ', '.join(things), shot or '')), re.I)
+            things.append('the %s %s, not yet opened or used' % (prop, 'lying on the table' if table else 'lying nearby'))
+    things = ', '.join(things)
     if place:
         parts.append('The place: %s.' % place)
     if things:
@@ -285,7 +316,7 @@ def still_sentence(form, described=None):
     return ' '.join(parts)
 
 
-def still_words(pipe, shot, described=None, device='cuda'):
+def still_words(pipe, shot, described=None, device='cuda', props=()):
     """The shot's opening moment in words (still_sentence of the form klein's text encoder fills in); '' when it
     gives nothing usable."""
     import torch
@@ -302,7 +333,7 @@ def still_words(pipe, shot, described=None, device='cuda'):
         form = json.loads(words[start:end + 1]) if 0 <= start < end else None
     except ValueError:
         form = None
-    return still_sentence(form, described)[:1500]
+    return still_sentence(form, described, shot=shot, props=props)[:1500]
 
 
 def prompt_for(prompt, chosen, still=None):
@@ -464,7 +495,8 @@ def main(argv):
     prompt, still = request['prompt'], ''
     if request.get('shot'):
         try:
-            still = still_words(runner.pipe, request['shot'], request.get('described'))
+            props = [row['name'] for row in request.get('chosen') or () if row.get('kind') == 'prop']
+            still = still_words(runner.pipe, request['shot'], request.get('described'), props=props)
         except Exception as error:  # noqa: BLE001 - the shot's own words are used instead
             print(json.dumps(dict(event='card_frame_still_failed', error=repr(error)[:300])), flush=True)
         if still:

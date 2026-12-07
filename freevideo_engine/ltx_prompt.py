@@ -22,12 +22,36 @@ _INLINE = re.compile(r'(?:\s*,)?\s+(?:with\s+no|without|no)\s+' + _TEXT + r'(?:\
 SOUND_SECTIONS = (('overall_soundscape', 'Sound'), ('non_diegetic_music', 'Music'))
 
 
-def flatten(text):
-    """The plain LTX prompt for a FreeVideo prompt. Card definitions in front (ltx_cast) become plain sentences."""
+def flatten(text, cards_first=False):
+    """The plain LTX prompt for a FreeVideo prompt. Card definitions in front (ltx_cast) become plain sentences, placed
+    after the shot's first sentence, as LTX-2.3's own prompt guide orders them: the main action first, then how people,
+    places and things look. (On one seed with the same first frame the two orders gave nearly the same video.)"""
     from .ltx_cast import plain
     introduction, text = plain((text or '').strip())
-    flat = _flatten(text.strip())
-    return tidy(introduction + ' ' + flat) if introduction else flat
+    if cards_first:  # klein's picture words (ltx_card_frame.picture_words): the cards in front, as before
+        flat = _flatten(text.strip())
+        return tidy(introduction + ' ' + flat) if introduction else flat
+    flat = _spaced(_flatten(text.strip()))
+    if not introduction:
+        return flat
+    first, rest = _first_sentence(flat)
+    return tidy(' '.join(part for part in (first, introduction, rest) if part))
+
+
+# A mention chip leaves a space before the punctuation after it ("in Harbour Cafe , then").
+_SPACE_BEFORE = re.compile(r'\s+([,;:!?]|\.(?!\.))')
+
+
+def _spaced(text):
+    return _SPACE_BEFORE.sub(lambda match: match.group(1), text)
+
+
+def _first_sentence(text):
+    """(first sentence, the rest) of the flattened shot; ('', text) when it has no sentence end."""
+    match = re.search(r'[.!?]["”’)]*(?:\s+|$)', text)
+    if not match:
+        return text, ''
+    return text[:match.end()].strip(), text[match.end():].strip()
 
 
 def without_text_words(text):

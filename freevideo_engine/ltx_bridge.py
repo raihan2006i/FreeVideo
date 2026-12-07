@@ -75,6 +75,11 @@ def warm(level='full', mode='eager', environ=None):
     root, machine, python, model, environment, second = worker_setup(source, environ)
     if keep_seconds(environment) <= 0:
         return dict(warm='skipped', reason='keeping_off')
+    if not KEPT.alive() and lease_taken(environment.get('FREEVIDEO_LOCK_PATH') or Path(root) / 'engine.lock'):
+        # The picture worker keeps klein (its session holds engine.lock), or something else runs: a worker started now
+        # would end at once on the lock (preload_failed). As the H3 warm-up does, nothing is taken from it; a video
+        # that starts stops an idle picture worker itself (stop_prestart_for_generation).
+        return dict(warm='skipped', reason='lease_busy')
     folder = Path(root) / 'cache' / 'ltx-warm'
     folder.mkdir(parents=True, exist_ok=True)
     staged = folder / ('warm-%s.json' % uuid.uuid4().hex)
@@ -84,6 +89,95 @@ def warm(level='full', mode='eager', environ=None):
     save(staged, request)
     return KEPT.preload(python, source, environment, staged, Path(root) / 'logs' / 'ltx-warm.log',
                         Path(root) / 'logs' / 'ltx-worker.log')
+
+
+def opening_preview(picture, run, steps):
+    """klein's opening frame as the page's frame preview (the player shows it while the video is made), or None.
+
+    The page shows H3's sampling previews from run/frame-preview.jpg (comfy_progress REPORTS.preview); LTX-2.3 has no
+    sampling preview, so the drawn first frame is shown there instead, as a strip of one frame."""
+    from .frame_preview import FILE
+    try:
+        from PIL import Image
+        with Image.open(picture) as image:
+            frame = image.convert('RGB')
+        frame.thumbnail((640, 360))
+        temporary = Path(run) / (FILE + '.tmp')
+        frame.save(temporary, 'JPEG', quality=88)
+        os.replace(temporary, Path(run) / FILE)
+    except Exception as error:  # noqa: BLE001 -- a preview cannot prevent generation
+        logging.warning('[FreeVideo] LTX-2.3: the first frame preview was not written: %r', error)
+        return None
+    return dict(serial=1, step=1, total=max(1, int(steps)), frames=1, frame_width=frame.width,
+                frame_height=frame.height)
+
+
+def lease_taken(path):
+    """True while something holds the installation lock (engine.lock); it is taken and given back at once to tell."""
+    from .locking import runtime_lock
+    try:
+        with runtime_lock(path, inherit=False):
+            return False
+    except (BlockingIOError, OSError):
+        return True
+
+
+class LtxProgress:
+    """The whole video's fraction and time left for the page (the top bar, Run status), in LTX-2.3 mode.
+
+    H3's estimator (comfy_bridge.WholeVideoProgress) is fitted to H3's stages; without one the messages carried no
+    overall fraction and the page showed 0% to the end. Before sampling the fraction follows the time spent against
+    ltx_capabilities.estimate_seconds; once steps arrive it is reckoned from the steps left (the measured step time
+    once two are done), then the decoding. It never goes back and stays below 1 until the video is saved."""
+
+    def __init__(self, shape, steps, clock=time.monotonic):
+        from . import ltx_capabilities as caps
+        self.clock, self.started, self.steps = clock, clock(), max(1, int(steps))
+        width, height, frames = shape['width'], shape['height'], shape['frames']
+        self.decode = caps.DECODE_SECONDS_PER_FRAME_MP * frames * width * height / 1e6
+        sampling = caps.estimate_seconds(width, height, frames, self.steps, cards=2) - caps.KEPT_SECONDS - self.decode
+        self.step = max(1., (sampling - caps.FIRST_STEP_EXTRA) / self.steps)
+        self.estimate = lambda card_frame: caps.estimate_seconds(width, height, frames, self.steps, card_frame=card_frame)
+        self.total = self.estimate(False)
+        self.shown = 0.
+        self.first_step = self.done_at = None
+        self.done = 0
+
+    def configure(self, card_frame=False, **facts):
+        if card_frame:
+            self.total = max(self.total, self.estimate(True))
+
+    def observe(self, event):
+        pass
+
+    def heartbeat(self):
+        return None
+
+    def annotate(self, message, *, event=None):
+        now = self.clock()
+        elapsed = max(0., now - self.started)
+        if message.get('phase') == 'complete':
+            return dict(message, overall=dict(status='complete', estimated=True, fraction=1., remaining_seconds=0.,
+                                              elapsed_seconds=elapsed))
+        done, total = message.get('done'), message.get('total')
+        if message.get('timing_phase') == 'sampling' and isinstance(done, int) and total == self.steps:
+            if self.first_step is None:
+                self.first_step = (now, done)
+            elif done > self.first_step[1] + 1:
+                # The measured time of a step, from the second step on (the first carries its warm-up).
+                self.step = (now - self.first_step[0]) / (done - self.first_step[1])
+            self.done = max(self.done, done)
+            if self.done >= self.steps and self.done_at is None:
+                self.done_at = now
+        if self.done_at is not None:
+            remaining = max(2., self.decode - (now - self.done_at))
+        elif self.first_step is not None:
+            remaining = (self.steps - self.done) * self.step + self.decode
+        else:
+            remaining = max(self.total - elapsed, self.steps * self.step + self.decode)
+        self.shown = max(self.shown, min(.99, elapsed / (elapsed + remaining)))
+        return dict(message, overall=dict(status='running', estimated=True, fraction=self.shown,
+                                          remaining_seconds=remaining, elapsed_seconds=elapsed))
 
 
 def second_card(main):
@@ -345,13 +439,22 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
         pass
     save(run / 'comfy-request.json', state)
     started = time.monotonic()
-    whole_progress = _SafeProgress(_PlainProgress())
+    try:
+        whole_progress = LtxProgress(shape, steps)
+    except Exception:  # noqa: BLE001 -- a progress estimate cannot prevent generation
+        whole_progress = _PlainProgress()
+    whole_progress = _SafeProgress(whole_progress)
     from .comfy_progress import REPORTS
     report_id = REPORTS.register(output)
 
+    shown_frame = [None]
+
     def send_progress(message, event=None):
         if progress:
-            progress(whole_progress.annotate(dict(message, report_id=report_id), event=event))
+            value = whole_progress.annotate(dict(message, report_id=report_id), event=event)
+            if shown_frame[0] is not None and message.get('phase') != 'complete':
+                value = dict(value, frame_preview=shown_frame[0])
+            progress(value)
 
     tail = EventTail(run / 'generate.log')
 
@@ -388,12 +491,16 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
             from . import ltx_card_frame
             if card_frame and ltx_card_frame.wanted(keys, continue_from, environment):
                 # Cards and no first frame: klein draws one with the cards' people in it (ltx_card_frame).
+                whole_progress.configure(card_frame=True)
                 send_progress({'label': 'Drawing the first frame from the cards (FLUX.2 [klein])',
                                'timing_phase': 'encoding'})
                 try:
                     keys['first'], state['card_frame'] = ltx_card_frame.draw(
                         prompt, extra['media'].get('references'), shape, seed, run, output_directory=output_directory,
                         python=python, source=source, environment=environment, interrupted=interrupted)
+                    shown_frame[0] = opening_preview(keys['first'], run, steps)
+                    if shown_frame[0]:
+                        send_progress({'label': 'First frame drawn; loading the video model'})
                 except RuntimeError as error:
                     state['card_frame'] = dict(error=str(error))
                     logging.warning("[FreeVideo] LTX-2.3: %s; the video uses the cards' words only.", error)

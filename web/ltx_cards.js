@@ -97,7 +97,8 @@ export function readablePrompt(text) {
     const names = new Map([...head[1].matchAll(/<Subject (\d+)> is ([^:<]+):/g)].map(match => [match[1], capital(match[2].trim())]));
     const scene = text.slice(head[0].length).split(/\n\s*\n(?=[a-z_]+:)/)[0]
         .replace(/^\s*[a-z_]+:\s*/, '').replace(/\[Shot \d+\]\s*/g, '')
-        .replace(/<Subject (\d+)>/g, (all, number) => names.get(number) || all).trim();
+        .replace(/<Subject (\d+)>/g, (all, number) => names.get(number) || all)
+        .replace(/\s+([,;:!?]|\.(?!\.))/g, '$1').replace(/ {2,}/g, ' ').trim();  // a mention chip leaves "Cafe ,"
     return scene ? capital(scene) : text;
 }
 
