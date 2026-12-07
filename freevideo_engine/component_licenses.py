@@ -153,6 +153,10 @@ def named(url):
     from urllib.parse import urlsplit
     if url.startswith('https://huggingface.co/depth-anything/Depth-Anything-V2-Small/'):
         return depth_license()
+    if url.startswith('https://huggingface.co/Lightricks/'):
+        # LTX-2.3 mode's video model.
+        return row('ltx23', ('LTX-2.3 (Lightricks)', 'LTX-2.3（Lightricks）'),
+                   ('LTX-2 Community License', 'LTX-2 社区许可证'), url)
     prefixes = ((MODEL, 'https://huggingface.co/OpenVDN/'), (ENCODER, 'https://huggingface.co/t8star/'),
                 *((value, value['link'].rsplit('/', 1)[0] + '/') for value, _ in RUNTIME))
     known = next((value for value, prefix in prefixes if url.startswith(prefix)), None)

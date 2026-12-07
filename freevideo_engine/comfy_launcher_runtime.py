@@ -1320,7 +1320,9 @@ class Controller:
             self.setup.inspect(dict(root=str(engine), extra_libraries=extra, copy=False,
                 skip_libraries=[p for p in values.get('skip_libraries') or [] if isinstance(p, str)],
                 sampling_caches=bool(values.get('sampling_caches')), prepared_format=values.get('prepared_format'),
-                **({'download_list': True} if checked else {}), **({'only': 'image'} if values.get('only') == 'image' else {}),
+                **({'download_list': True} if checked else {}), **({'only': values['only']} if values.get('only') in ('image', 'ltx') else {}),
+                # LTX-2.3 mode: its own plan (bootstrap --only ltx), reusing a found LTX-2.3 folder.
+                **({'ltx_model': values['ltx_model']} if values.get('only') == 'ltx' and values.get('ltx_model') else {}),
                 frontend=dict(root=descriptor['root'], separate=descriptor['separate'], download=fresh,
                               repair_python=host['python'] if repair_comfy else None)))
             row = self._wait_setup()

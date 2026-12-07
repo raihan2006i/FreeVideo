@@ -147,6 +147,19 @@ def product_view():
                 ltx_only=ltx_only())
 
 
+def ltx_or_unfinished(selected):
+    """No saved installation, or one whose engine was set up for LTX-2.3 (or not finished yet: no machine.json)."""
+    if not selected:
+        return True
+    try:
+        machine = json.loads((Path(selected['engine']) / 'machine.json').read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+    return ltx_installation(machine)
+
+
 def ltx_installation(machine):
     """An installation set up for LTX-2.3 mode (bootstrap --only ltx records it in machine.json)."""
     return isinstance(machine, dict) and machine.get('video_engine') == 'ltx23'
@@ -265,6 +278,13 @@ class Session:
         # different value there means it was changed on the page (a choice made here is written at once).
         self._language_seen = saved.get('language')
         self.selected = saved.get('installation')
+        if ltx_only() and not ltx_or_unfinished(self.selected):
+            # FreeVideo LTX never adopts another FreeVideo's installation (upstream's MiniMax H3 one): it would offer to
+            # replace that engine with its own, and its shortcuts would start this launcher.
+            self.selected = None
+            self.form.update(destination=str(home / product('install_folder')), engine='', comfy='', new_comfy=True,
+                             url='http://127.0.0.1:%d' % product('port'))
+            saved = dict(saved, installation=None, **{k: self.form[k] for k in ('destination', 'engine', 'comfy', 'new_comfy', 'url')})
         self.repair_request = None
         self.saved_setup = saved.get('setup', {})
         self.page = 'comfy'
@@ -797,6 +817,22 @@ class Session:
             # FreeVideo LTX: a first installation (or one without a video model) is LTX-2.3, whatever is saved.
             return self.model_choice(form)
         return form.get('install_model') == 'ltx' and self.model_choice(form)
+
+    def ltx_model_row(self, row, ready, review):
+        """LTX-2.3 mode's one model row in the plan and progress (bootstrap ltx_plan), instead of MiniMax H3's groups."""
+        ltx = (row.get('plan') or {}).get('ltx') or {}
+        total, download = int(ltx.get('total_bytes') or 0), int(ltx.get('download_bytes') or 0)
+        if ready:
+            state, shown = 'ready', ('Ready', '已就绪')
+        elif not ltx:
+            state, shown = 'waiting', ('Waiting for scan', '等待检查')
+        elif download:
+            state, shown = ('pending' if review else 'queued'), ('Download needed', '需要下载')
+        else:
+            state, shown = 'waiting', ('Your folder is used as it is; every file is hash-checked', '直接使用你的文件夹，每个文件都会校验')
+        return dict(id='video', title=self.t('LTX-2.3 Video', 'LTX-2.3 视频'), state=state, links=False,
+                    detail=self.t(*shown), done=total if ready else 0, total=total, found=total - download,
+                    download=download, rate='')
 
     def setup_values(self, form=None, **extra):
         """Only the visible automatic-setup option can request every quality level."""
@@ -3079,8 +3115,9 @@ class Session:
                 rate='%.1f MiB/s' % (item['bytes_per_second']/2**20) if item.get('bytes_per_second') else ''))
         image_pack = self.image_pack_view()
         image_pack['enough_disk'] = self.image_disk_fits(image_pack['total_bytes'])
-        if self.video_missing():
-            # Set up with MiniMax H3 Image alone: the older image models are not offered beside it.
+        if self.video_missing() or self.ltx_choice():
+            # Set up with MiniMax H3 Image alone: the older image models are not offered beside it. LTX-2.3 mode: its
+            # picture models are installed from FreeVideo's Images page.
             image_pack['visible'] = False
         prompt_model = self.prompt_model_view()
         try:
@@ -3089,6 +3126,8 @@ class Session:
         except Exception:
             speed = 0
         h3 = self.image_pack_view('h3-image')
+        if self.ltx_choice():
+            models, h3 = [self.ltx_model_row(row, ready, review)], dict(h3, visible=False)
         if h3['visible'] and sys.platform != 'darwin' and 'h3-image' not in by_id:
             models.append(dict(id='h3-image', title=h3['title'], state=h3['state'], detail=h3['detail'],
                                done=h3['downloaded_bytes'], total=h3['total_bytes'], found=h3['verified_bytes'],

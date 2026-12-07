@@ -203,7 +203,10 @@ class Store:
     def __init__(self, legacy_root, documents=None):
         self.local = Path(legacy_root) / 'comfy-launcher.json'
         try:
-            self.primary = (Path(documents) if documents is not None else documents_directory()) / 'FreeVideo' / 'launcher.json'
+            from .product import get
+            # Documents/FreeVideo for upstream; a build with product.json (FreeVideo LTX) keeps its own, or it would
+            # read upstream's settings and take upstream's installation as its own.
+            self.primary = (Path(documents) if documents is not None else documents_directory()) / get('install_folder') / 'launcher.json'
         except (OSError, RuntimeError, AttributeError):
             self.primary = self.local
         self.paths = list(dict.fromkeys((self.primary, self.local)))

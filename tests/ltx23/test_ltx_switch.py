@@ -1762,3 +1762,42 @@ class ProductBuild(unittest.TestCase):
             self.assertEqual((build.distribution_name(), build.publisher()),
                              ('FreeVideo-LTX.exe', ('someone', 'FreeVideo LTX launcher')))
         self.assertEqual(source.release_repository(), json.loads((PACKAGE / 'product.json').read_text(encoding='utf-8'))['repository'])
+
+
+class ProductApart(unittest.TestCase):
+    """FreeVideo LTX never reads or writes upstream's launcher settings, and never adopts a non-LTX installation."""
+
+    def test_documents_settings_are_its_own(self):
+        import tempfile
+        from unittest import mock
+        from freevideo_engine import launcher_settings, product
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(product, '_value', [dict(product.UPSTREAM)]):
+                self.assertEqual(launcher_settings.Store(folder, documents=folder).primary.parent.name, 'FreeVideo')
+            with mock.patch.object(product, '_value', [dict(product.UPSTREAM, install_folder='FreeVideo-LTX')]):
+                self.assertEqual(launcher_settings.Store(folder, documents=folder).primary.parent.name, 'FreeVideo-LTX')
+
+    def test_only_ltx_or_unfinished_installations_adopted(self):
+        import tempfile
+        from freevideo_engine.launcher_session import ltx_or_unfinished
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertTrue(ltx_or_unfinished(None))
+            self.assertTrue(ltx_or_unfinished({'engine': folder}))   # not finished yet
+            (Path(folder) / 'machine.json').write_text('{"ready": true}', encoding='utf-8')
+            self.assertFalse(ltx_or_unfinished({'engine': folder}))  # upstream's MiniMax H3 installation
+            (Path(folder) / 'machine.json').write_text('{"video_engine": "ltx23"}', encoding='utf-8')
+            self.assertTrue(ltx_or_unfinished({'engine': folder}))
+
+
+class LauncherLtxPlan(unittest.TestCase):
+    """The launcher passes LTX-2.3 mode to setup, and names its licence."""
+
+    def test_inspect_passes_only_ltx(self):
+        source = (Path(__file__).resolve().parents[2] / 'freevideo_engine' / 'comfy_launcher_runtime.py').read_text(encoding='utf-8')
+        self.assertIn("values.get('only') in ('image', 'ltx')", source)
+        self.assertIn("'ltx_model': values['ltx_model']", source)
+
+    def test_ltx_licence_named(self):
+        from freevideo_engine.component_licenses import named
+        value = named('https://huggingface.co/Lightricks/LTX-2.3/blob/main/LICENSE')
+        self.assertEqual(value['license'][0], 'LTX-2 Community License')
