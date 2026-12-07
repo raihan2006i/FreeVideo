@@ -542,6 +542,39 @@ class Cards(unittest.TestCase):
                                    {'file': 'b.png', 'role': 'reference', 'cast': {'id': 'c3', 'name': 'Al'}},
                                    {'file': 'f.png', 'role': 'first'}], None])
 
+    def test_edited_card_pictures(self):
+        # An umbrella card given a closed picture still sent the open one: the mention had copied the old picture.
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        script = (PACKAGE.parent / 'web' / 'ltx_cards.js').read_text(encoding='utf-8')
+        mention = (PACKAGE.parent / 'web' / 'cast_mention.js').read_text(encoding='utf-8')
+        code = mention.replace('export ', '') + script.split('// The media list with each card')[1].split('\n', 1)[1].replace('export ', '') + (
+            '\nconst picture = (file, label = "front") => ({label, media: {file}});'
+            '\nconst cards = {u: {id: "u", kind: "prop", name: "Umbrella", description: "closed", images: [picture("closed.png", "other")]},'
+            ' m: {id: "m", name: "Mia", description: "red hair", images: [picture("sheet2.png", "sheet"), picture("front2.png")]},'
+            ' k: {id: "k", name: "Kit", description: "", images: [picture("kit.png")]}};'
+            '\nconst library = () => ({get: async id => cards[id]});'
+            '\nconst umbrella = withPictureRecord(withCharacter([], {...cards.u, description: "open", images: [picture("open.png", "other")]}), "u");'
+            '\nconst mia = withPictureRecord(withCharacter([], {...cards.m, images: [picture("sheet1.png", "sheet"), picture("front1.png")]}), "m")'
+            '.map((row, index) => index ? {...row, enabled: false} : row);'
+            '\nconst kit = withPictureRecord(withCharacter([], cards.k), "k").map(row => ({...row, file: "kit-cropped.png"}));'
+            '\nconst old = [{file: "old.png", role: "reference", cast: {id: "k", name: "Kit", description: ""}}];'
+            '\nPromise.all([withCardWords([{file: "f.png", role: "first"}, ...umbrella], library),'
+            ' withCardWords(mia, library), withCardWords(kit, library), withCardWords(old, library)])'
+            '.then(r => console.log(JSON.stringify(r)));')
+        umbrella, mia, kit, old = json.loads(subprocess.run([node, '-e', code], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual([row['file'] for row in umbrella], ['f.png', 'closed.png'])
+        self.assertEqual(umbrella[1]['cast'], {'id': 'u', 'name': 'Umbrella', 'description': 'closed', 'prop': True,
+                                               'pictures': ['closed.png']})
+        # The first picture row's settings are kept for the card's new pictures.
+        self.assertEqual([(row['file'], row['enabled']) for row in mia], [('sheet2.png', True), ('front2.png', True)])
+        self.assertIsNone(kit)  # cropped here, the card's pictures unchanged: kept
+        self.assertEqual([row['file'] for row in old], ['kit.png'])  # from before the record: follows the card
+
     def test_unmentioned_cards_leave_the_media_list(self):
         # Rows of cards whose @ mention was deleted counted toward "Up to 3 characters" and are not used in LTX mode.
         import json

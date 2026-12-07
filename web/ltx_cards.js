@@ -3,7 +3,7 @@
 // card's picture row offers "Use as first frame" in place of the role menu: the card's best whole picture is added as the
 // first frame (replacing one already chosen) and the card stays in the list, so its words stay in the prompt.
 
-import { castInRows, mentionRanges, mentionedIds } from './cast_mention.js';
+import { castInRows, mentionRanges, mentionedIds, cardPictures } from './cast_mention.js';
 import { mediaNodeOf } from './prompt_references.js';
 
 const IMAGE = /\.(png|jpe?g|webp|bmp|tiff?)$/i;
@@ -102,11 +102,13 @@ export function readablePrompt(text) {
     return scene ? capital(scene) : text;
 }
 
-// The media list with each card row's name and description as the card has it now, or null when nothing changed. A card
-// mentioned before it was edited keeps its old words in the list (the @ mention copies them), and in LTX-2.3 mode the
-// words are all the prompt gets of a card. A renamed card's @ handle follows its name ("name (2)" when another card in the
-// list goes by it); renamedMentions writes the new handles into the prompt. `library(row)` is as for firstFrameButton; a
-// card it cannot read is left as is.
+// The media list with each card row's name, description and pictures as the card has it now, or null when nothing
+// changed. A card mentioned before it was edited keeps its old words and pictures in the list (the @ mention copies
+// them): an umbrella card given a closed picture still sent the open one until its mention was removed and typed again.
+// Pictures are replaced only when the card's own changed since the mention (cast.pictures, withPictureRecord), so one
+// cropped here stays; a row from before that record is replaced when it differs from the card.
+// A renamed card's @ handle follows its name ("name (2)" when another card in the list goes by it); renamedMentions
+// writes the new handles into the prompt. `library(row)` is as for firstFrameButton; a card it cannot read is left as is.
 export async function withCardWords(rows, library) {
     const cards = new Map();
     await Promise.all([...new Set(rows.filter(row => row?.cast?.id).map(row => row.cast.id))].map(async id => {
@@ -116,13 +118,22 @@ export async function withCardWords(rows, library) {
     const handles = new Map(), taken = new Set();
     for (const person of castInRows(rows)) if (!cards.has(person.id) || cards.get(person.id).name === person.name) taken.add(person.handle);
     let changed = false;
-    const result = rows.map(row => {
+    const same = (a, b) => a.length === b.length && a.every((file, index) => file === b[index]);
+    const newPictures = new Map();  // card id -> the card's pictures now, for the cards whose pictures changed
+    for (const [id, card] of cards) {
+        const group = rows.filter(row => row?.cast?.id === id && IMAGE.test(row.file || ''));
+        const now = cardPictures(card).slice(0, group[0]?.cast?.prop ? 1 : undefined);
+        const before = Array.isArray(group[0]?.cast?.pictures) ? group[0].cast.pictures : group.map(row => row.file);
+        if (group.length && now.length && !same(before, now)) newPictures.set(id, now);
+    }
+    const result = rows.flatMap(row => {
         const card = row?.cast?.id ? cards.get(row.cast.id) : null;
-        if (!card) return row;
+        if (!card) return [row];
         const description = card.description || '', name = card.name || row.cast.name;
-        if (description === (row.cast.description || '') && name === row.cast.name) return row;
+        const pictures = newPictures.get(card.id);
+        if (!pictures && description === (row.cast.description || '') && name === row.cast.name) return [row];
         changed = true;
-        const cast = {...row.cast, description, name};
+        const cast = {...row.cast, description, name, ...(pictures ? {pictures} : {})};
         if (name !== row.cast.name) {
             if (!handles.has(card.id)) {
                 let handle = name, number = 1;
@@ -132,9 +143,21 @@ export async function withCardWords(rows, library) {
             delete cast.handle;
             if (handles.get(card.id) !== name) cast.handle = handles.get(card.id);
         }
-        return {...row, cast};
+        if (!pictures || !IMAGE.test(row.file || '')) return [{...row, cast}];
+        // The card's pictures take the place of its first picture row, with that row's settings (turned off stays off).
+        const first = rows.find(other => other?.cast?.id === card.id && IMAGE.test(other.file || ''));
+        return row === first ? pictures.map(file => ({...row, file, cast})) : [];
     });
     return changed ? result : null;
+}
+
+// `rows` with the card `id`'s rows recording which pictures the @ mention copied (cast.pictures, read by withCardWords).
+// Page only: prompt_references.js sends a card row's id alone.
+export function withPictureRecord(rows, id) {
+    const pictures = rows.filter(row => row?.cast?.id === id && IMAGE.test(row.file || '')).map(row => row.file);
+    if (!pictures.length) return rows;
+    const cast = {...rows.find(row => row?.cast?.id === id).cast, pictures};
+    return rows.map(row => row?.cast?.id === id ? {...row, cast} : row);
 }
 
 // The media list without the pictures (and voice) of cards `text` no longer @-mentions, or null when there are none.

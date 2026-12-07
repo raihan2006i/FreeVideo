@@ -59,7 +59,7 @@ import { createRequestAssets, enabledLoras, referenceFiles } from './request_ass
 import { promptDraftTrouble, rememberPromptDraft, restorePromptDraft, savePromptDraft, trackPromptDraft, watchPromptDraftTrouble } from './prompt_draft.js';
 import { canvasDimensions, imageSizeSelection } from './studio_size.js';
 import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE, LORAS, ltxLora, CARDS, CARD_FRAME, LTX } from './video_engine.js';
-import { readablePrompt, withoutUnmentioned, ltxTask, cardFrameSwitch } from './ltx_cards.js';
+import { readablePrompt, withoutUnmentioned, withPictureRecord, ltxTask, cardFrameSwitch } from './ltx_cards.js';
 import { createCapabilityView, capabilityContext, setupNote } from './capability_view.js';
 import { createOtherUsageNotice } from './other_usage.js';
 import { openEditorView } from './editor_loader.js';
@@ -972,7 +972,9 @@ export function openStudio(node, {extendFrom = null} = {}) {
             if (disposed) return;
             const rows = mediaRows(node), target = castAssets();
             if (!target || !mentionState(rows, card, undefined, {continued: Boolean(extension.source)}).ok) return;
-            target.field.value = JSON.stringify(withCharacter(rows, card, typed));
+            const added = withCharacter(rows, card, typed);
+            // LTX-2.3 mode: the pictures the mention copied are recorded, so editing the card later updates them.
+            target.field.value = JSON.stringify(CARDS ? withPictureRecord(added, card.id) : added);
             target.owner.graph?.change?.();
             window.dispatchEvent(new CustomEvent('freevideo-media', {detail: target.owner.id}));
         }).catch(() => { if (!disposed) fault(t('Could not add the character\'s images', '无法加入角色的图片')); })
