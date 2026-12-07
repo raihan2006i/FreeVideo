@@ -375,8 +375,8 @@ export function createCastGenerator({client, kind = 'character', views = null, f
         // Another source, picture or clothes: the set starts again and the pictures made before go.
         const asked = source ? JSON.stringify([source, photo, wear, outfitImage]) : '';
         if (source && asked !== inputs) { inputs = asked; plan = null; dropClothes(); given = outfitImage; emit({photo, outfit: outfitImage}); outfit = wear; for (const row of state.pictures) if (row.file && !row.original) onDiscard(row.file); emit({pictures: kept(), description: ''}); }
-        // After a failure the same description goes on from the picture that failed.
-        const resume = !!state.error && description === state.description && plan && !done()
+        // After a failure or a stop the same description goes on from the first missing picture.
+        const resume = (!!state.error || !!state.stopped) && description === state.description && plan && !done()
             && JSON.stringify(selectedLoras) === JSON.stringify(loras);
         const current = ++epoch;
         const alive = () => current === epoch && !disposed;
@@ -385,7 +385,7 @@ export function createCastGenerator({client, kind = 'character', views = null, f
             // Generating all again replaces every picture: the ones made before are let go (deleted by the caller).
             for (const row of state.pictures) if (row.file && !row.original) onDiscard(row.file);
         }
-        emit({running: true, error: '', report_id: null, waiting: '', description,
+        emit({running: true, error: '', report_id: null, waiting: '', stopped: false, description,
             ...(resume ? {} : {pictures: kept(), current: 0})});
         try {
             if (!plan) {
@@ -435,9 +435,11 @@ export function createCastGenerator({client, kind = 'character', views = null, f
 
     function stop() {
         const id = job; job = null;
-        ++epoch; unschedule(timer); timer = null; plan = null; clothes = null;
-        // A stopped run is dropped whole: the next Generate starts again from the description.
-        emit({running: false, current: -1, waiting: '', error: '', report_id: null, pictures: kept()});
+        ++epoch; unschedule(timer); timer = null;
+        // A stop keeps the pictures already finished, as a failure does: the next Generate with the same description makes
+        // only the missing ones (a new description, source or LoRA starts the set again).
+        emit({running: false, current: -1, waiting: '', error: '', report_id: null, stopped: true,
+            pictures: state.pictures.map(row => row.file ? row : {...row, fraction: 0})});
         return id ? cancelJob(id) : Promise.resolve();
     }
     // The description changed: pictures made from the old one no longer belong to it.
@@ -558,6 +560,10 @@ export function mountCastGenerate({container, api, text, t = text, viewURL, onSt
     let last = '';
 
     function missing() { return info && !info.installed && !info.ready && !kleinReady(info); }
+    // A scene or prop keeps one of its candidates, so one finished picture is enough to save (after a stop, say);
+    // a character needs every view. The chosen candidate falls back to the first finished one.
+    const ready = () => scene ? generator.state().pictures.some(row => row.file) : generator.done();
+    const chosenFile = () => { const pictures = generator.state().pictures; return pictures[chosen]?.file || pictures.find(row => row.file)?.file || ''; };
     function render(state = generator.state()) {
         const running = state.running;
         const isMissing = missing();
@@ -578,14 +584,14 @@ export function mountCastGenerate({container, api, text, t = text, viewURL, onSt
             const src = row.file ? url(row.file) : '';
             if (cell.image.getAttribute('src') !== src) src ? cell.image.src = src : cell.image.removeAttribute('src');
             cell.cell.dataset.state = row.file ? 'done' : active ? 'running' : 'empty';
-            if (scene) cell.cell.setAttribute('aria-pressed', String(!!row.file && i === chosen));
+            if (scene) cell.cell.setAttribute('aria-pressed', String(!!row.file && row.file === chosenFile()));
             cell.cell.setAttribute('aria-label', cell.title + (row.file ? '' : active
                 ? ' ' + Math.floor(row.fraction * 100) + '%' : ''));
             cell.percent.textContent = active && !state.waiting ? Math.floor(row.fraction * 100) + '%' : '';
             cell.fill.style.width = (active ? row.fraction * 100 : 0) + '%';
         });
         if (scene) {
-            const file = generator.done() && !running ? state.pictures[chosen]?.file || '' : '';
+            const file = ready() && !running ? chosenFile() : '';
             const shown = file ? url(file) : '';
             stage.hidden = !shown; if (stageImage.getAttribute('src') !== shown) shown ? stageImage.src = shown : stageImage.removeAttribute('src');
             if (file && file !== picked) onPick(picked = file);
@@ -604,7 +610,7 @@ export function mountCastGenerate({container, api, text, t = text, viewURL, onSt
         note.hidden = !note.textContent && !note.firstChild;
         note.dataset.failed = String(!!state.error);
         // The last picture lands a moment before the run ends: done means finished, not just five files.
-        const complete = generator.done() && !running;
+        const complete = ready() && !running;
         const summary = JSON.stringify([running, complete, Math.round(progress * 100)]);
         if (summary !== last) {
             last = summary;
@@ -643,8 +649,8 @@ export function mountCastGenerate({container, api, text, t = text, viewURL, onSt
     render();
     void checkInfo();
     return {
-        getPictures: () => !generator.done() || generator.state().running ? []
-            : scene ? [{file: generator.state().pictures[chosen].file, label: 'other'}]
+        getPictures: () => !ready() || generator.state().running ? []
+            : scene ? [{file: chosenFile(), label: 'other'}]
             : generator.state().pictures.map(row => ({file: row.file, label: row.view})),
         isBusy: () => generator.state().running,
         cancel: () => generator.stop(),

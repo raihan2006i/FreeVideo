@@ -954,6 +954,35 @@ class Klein(unittest.TestCase):
         self.assertEqual(result, 'a woman with red hair')
 
 
+    def test_stop_keeps_finished_pictures(self):
+        # Stop in the card dialog keeps the pictures already made; Generate again makes only the missing ones.
+        import json
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        code = ("const m = await import(%s); const sent = [], discarded = []; let open = false;"
+                "const client = {castViews: async () => [{view: 'other', width: 1024, height: 576, prompt: 'a harbour'}],"
+                " info: async () => ({models: [{id: 'flux2-klein-4b', ready: true}]}),"
+                " generate: async () => { sent.push(sent.length + 1); return {job: sent.length}; },"
+                " status: async job => job === 1 || (open && job > 2) ? {state: 'done', file: 'pic' + job + '.jpg'} : {state: 'running', fraction: .3},"
+                " cancel: async () => ({})};"
+                "const g = m.createCastGenerator({client, kind: 'setting', schedule: f => setTimeout(f, 1), unschedule: clearTimeout,"
+                " onDiscard: f => discarded.push(f)});"
+                "const wait = () => new Promise(r => setTimeout(r, 400));"
+                "g.start('a harbour'); await wait(); await g.stop();"
+                "const stopped = g.state().pictures.map(r => r.file);"
+                "open = true; g.start('a harbour'); await wait();"
+                "console.log(JSON.stringify({stopped, after: g.state().pictures.map(r => r.file), sent: sent.length, discarded}));"
+                "process.exit(0);"
+                ) % json.dumps((PACKAGE.parent / 'web' / 'cast_generate.js').as_uri())
+        result = json.loads(subprocess.run([node, '--input-type=module', '-e', code], capture_output=True, text=True,
+                                           check=True).stdout)
+        self.assertEqual(result['stopped'], ['pic1.jpg', '', ''])
+        self.assertEqual(result['after'], ['pic1.jpg', 'pic3.jpg', 'pic4.jpg'])
+        self.assertEqual((result['sent'], result['discarded']), (4, []))
+
 if __name__ == '__main__':
     unittest.main()
 

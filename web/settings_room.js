@@ -812,7 +812,9 @@ export async function openSetup(options) {
     const usageHead = el('div', 'st-rh', t('FreeVideo keeps', 'FreeVideo 占用'));
     const usageLine = el('div', 'st-meter'); const usageL = el('div', 'l'); const usageValue = dockValue(48);
     usageL.append(el('span', '', t('Temporary files', '临时文件')), usageValue); usageLine.append(usageL);
-    const rightBody = el('div', 'st-rb'); rightBody.append(gpuName, vram.box, tempBox, disk);
+    // Further cards FreeVideo works on (LTX-2.3's second card, the multi-GPU queue): each one's name, memory and temperature.
+    const moreCards = el('div', 'st-more-gpus'); moreCards.hidden = true;
+    const rightBody = el('div', 'st-rb'); rightBody.append(gpuName, vram.box, tempBox, moreCards, disk);
     const usageBody = el('div', 'st-rb'); usageBody.append(usageLine);
     right.append(machineHead, rightBody, usageHead, usageBody);
     let monitorTimer = 0, machineRead = false, skeletonTimer = 0;
@@ -824,6 +826,18 @@ export async function openSetup(options) {
         else setValue(vram.value, notDetected, true);
         if (s.temperature != null) setValue(tempValue, `${s.temperature} °C`); else setValue(tempValue, notDetected, true);
         if (s.disk_free != null) setValue(diskValue, gib(s.disk_free)); else setValue(diskValue, notRead, true);
+        const others = Array.isArray(s.cards) ? s.cards.slice(1) : [];
+        moreCards.hidden = !others.length;
+        moreCards.replaceChildren(...others.flatMap(card => {
+            const name = el('div', 'st-gpu', card.name || t('Graphics card', '显卡')); name.dataset.fvPlain = '';
+            const memory = meterRow(t('VRAM', '显存')); memory.m.classList.remove('is-wait', 'is-show'); memory.m.hidden = !card.memory_total;
+            if (card.memory_total) { setValue(memory.value, `${gib(card.memory_used)} / ${gib(card.memory_total)}`); memory.m.set(card.memory_used / card.memory_total); }
+            else setValue(memory.value, notDetected, true);
+            const heat = el('div', 'st-meter'), line = el('div', 'l'), value = el('b');
+            setValue(value, card.temperature != null ? `${card.temperature} °C` : notDetected, card.temperature == null);
+            line.append(el('span', '', t('Temperature', '温度')), value); heat.append(line);
+            return [name, memory.box, heat];
+        }));
     };
     const readMachine = async () => {
         clearTimeout(monitorTimer);

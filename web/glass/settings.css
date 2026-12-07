@@ -75,6 +75,7 @@ dialog.fv-set .st-kbd{display:inline-grid;place-items:center;min-width:20px;heig
 dialog.fv-set .st-rh{padding:var(--fv-sp-16) var(--fv-sp-20) var(--fv-sp-4);font-size:var(--fv-fs-1);line-height:var(--fv-lh-1);font-weight:var(--fv-fw-3);color:var(--fv-fg3)}
 dialog.fv-set .st-rb{padding:0 var(--fv-sp-20)}
 dialog.fv-set .st-gpu{padding:var(--fv-sp-4) 0;font-size:var(--fv-fs-1);color:var(--fv-fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+dialog.fv-set .st-more-gpus .st-gpu{margin-top:var(--fv-sp-12)}
 dialog.fv-set .st-meter{padding:var(--fv-sp-8) 0}
 dialog.fv-set .st-meter .l{display:flex;justify-content:space-between;align-items:baseline;gap:var(--fv-sp-8);font-size:var(--fv-fs-2)}
 dialog.fv-set .st-meter .l span{color:var(--fv-fg2)}
