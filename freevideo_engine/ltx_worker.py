@@ -52,6 +52,20 @@ VIDEO_OPTIONS = {'crf': '18', 'preset': 'fast'}
 REQUIRED = ('model', 'prompt', 'width', 'height', 'frames', 'steps', 'seed', 'output', 'metrics')
 
 
+# request['schedule'] == 'full': the full (dev) LTX-2.3 model, which runs any number of steps with a guidance pass
+# (classifier-free guidance only: the batch is doubled, one transformer pass per step; the spatio-temporal and
+# modality guidance passes the diffusers defaults add would make each step two to three times slower again).
+FULL_MAX_STEPS = 60
+FULL_GUIDANCE = dict(guidance_scale=3.0, audio_guidance_scale=7.0, stg_scale=0.0, audio_stg_scale=0.0,
+                     modality_scale=1.0, audio_modality_scale=1.0)
+DISTILLED_GUIDANCE = dict(guidance_scale=1.0, audio_guidance_scale=1.0, stg_scale=0.0, audio_stg_scale=0.0,
+                          modality_scale=1.0, audio_modality_scale=1.0)
+
+
+def full_schedule(request):
+    return request.get('schedule') == 'full'
+
+
 class LtxUnsupported(ValueError):
     """A request LTX-2.3 mode cannot make; the message is shown to the user as is."""
 
@@ -61,7 +75,8 @@ def sampling_plan(request):
     shape = {key: request[key] for key in ('width', 'height', 'frames')}
     return dict(version=1, video_model='ltx23', mode='ltx23', requested=False, enabled=False,
                 base_steps=request['steps'], refine_steps=0, total_steps=request['steps'],
-                first=shape, second=None, reason='LTX-2.3 Distilled makes video and sound in one 8-step pass.')
+                first=shape, second=None, reason='LTX-2.3 makes video and sound in one %d-step pass%s.' % (
+                    request['steps'], ' with guidance (full model)' if full_schedule(request) else ''))
 
 
 def validate(request):
@@ -74,7 +89,10 @@ def validate(request):
         raise LtxUnsupported('LTX-2.3 needs width and height in multiples of 32, up to %d pixels.' % MAX_PIXELS)
     if (f - 1) % FRAME_STEP or not 1 < f <= MAX_FRAMES:
         raise LtxUnsupported('LTX-2.3 needs 8n+1 frames, at most %d.' % MAX_FRAMES)
-    if request['steps'] != DISTILLED_STEPS:
+    if full_schedule(request):
+        if not isinstance(request['steps'], int) or not 1 <= request['steps'] <= FULL_MAX_STEPS:
+            raise LtxUnsupported('The full LTX-2.3 model runs 1 to %d steps.' % FULL_MAX_STEPS)
+    elif request['steps'] != DISTILLED_STEPS:
         raise LtxUnsupported('LTX-2.3 Distilled runs %d steps.' % DISTILLED_STEPS)
     if request.get('audio', 'generated') not in ('generated', 'none'):
         raise LtxUnsupported('Audio must be "generated" or "none" in LTX-2.3 mode.')
@@ -161,7 +179,7 @@ def encoder_cache(request):
     chosen = os.environ.get(CACHE_ENV)
     if chosen:
         return Path(chosen)
-    model = Path(request['model'])
+    model = Path(request.get('encoder_model') or request['model'])
     return model.with_name(model.name + '-text-encoder-nf4')
 
 
@@ -249,15 +267,27 @@ def encode_kept(request, torch, metrics, ram=None):
     emit('encoder_compute_start')
     started = time.perf_counter()
     with torch.inference_mode():
-        positive, mask, _, _ = KEPT['encoder'].encode_prompt(request['prompt'], do_classifier_free_guidance=False,
-                                                             device=device)
+        positive, mask, negative, negative_mask = KEPT['encoder'].encode_prompt(
+            request['prompt'], **negative_words(request), device=device)
     metrics['timings']['encode_seconds'] = time.perf_counter() - started
     metrics['text_encoder'] = dict(kind='gemma3-12b-nf4', card=torch.cuda.get_device_name(device),
                                    held_bytes=torch.cuda.memory_allocated(device))
     emit('encoder_complete')
     if ram is not None:
         ram.mark('after_encode')
-    return positive.cpu(), mask.cpu()
+    return positive.cpu(), mask.cpu(), *_cpu(negative, negative_mask)
+
+
+def negative_words(request):
+    """encode_prompt's guidance arguments: the full schedule also encodes the model card's negative prompt."""
+    if not full_schedule(request):
+        return dict(do_classifier_free_guidance=False)
+    from diffusers.pipelines.ltx2.utils import DEFAULT_NEGATIVE_PROMPT
+    return dict(do_classifier_free_guidance=True, negative_prompt=DEFAULT_NEGATIVE_PROMPT)
+
+
+def _cpu(*tensors):
+    return tuple(None if value is None else value.cpu() for value in tensors)
 
 
 def encode(request, torch, metrics, ram=None):
@@ -283,7 +313,7 @@ def encode(request, torch, metrics, ram=None):
     metrics['timings'].update(saved['timings'])
     if ram is not None:
         ram.mark('after_encode')
-    return saved['positive'], saved['mask']
+    return saved['positive'], saved['mask'], saved.get('negative'), saved.get('negative_mask')
 
 
 def encode_here(request, out):
@@ -304,9 +334,12 @@ def encode_here(request, out):
     emit('encoder_compute_start')
     started = time.perf_counter()
     with torch.inference_mode():
-        positive, mask, _, _ = text.encode_prompt(request['prompt'], do_classifier_free_guidance=False, device=device)
+        positive, mask, negative, negative_mask = text.encode_prompt(request['prompt'], **negative_words(request),
+                                                                     device=device)
     timings['encode_seconds'] = time.perf_counter() - started
-    torch.save(dict(positive=positive.cpu(), mask=mask.cpu(), timings=timings), out)
+    negative, negative_mask = _cpu(negative, negative_mask)
+    torch.save(dict(positive=positive.cpu(), mask=mask.cpu(), negative=negative, negative_mask=negative_mask,
+                    timings=timings), out)
     emit('encoder_complete')
 
 
@@ -613,6 +646,16 @@ def drop_kept(torch, keep_encoder=False):
                 torch.cuda.empty_cache()
 
 
+def release_encoder(torch):
+    """Give back the kept 4-bit text encoder (the full model's run needs the memory); the video model stays."""
+    if KEPT.pop('encoder', None) is None:
+        return
+    gc.collect()
+    for index in range(torch.cuda.device_count()):
+        with torch.cuda.device(index):
+            torch.cuda.empty_cache()
+
+
 def stereo_at(audio, rate):
     """float32 (channels, samples) at `rate` -> float32 (2, samples) at AUDIO_RATE, by linear interpolation."""
     import numpy as np
@@ -697,7 +740,7 @@ def generate(request, keep=False):
         else:
             # The bf16 text encoder (23 GB) runs in its own process before the video model is read: both do not fit.
             metrics['text_encoder'] = dict(kind='gemma3-12b-bf16', process='separate')
-            positive, mask = encode(request, torch, metrics, ram)
+            positive, mask, negative, negative_mask = encode(request, torch, metrics, ram)
 
         metrics['phase'] = 'load'
         save(request['metrics'], metrics)
@@ -713,7 +756,12 @@ def generate(request, keep=False):
             # loading the encoder leaves about 7 GB committed beyond its weights (measured), so not both at once.
             metrics['phase'] = 'encode'
             save(request['metrics'], metrics)
-            positive, mask = encode_kept(request, torch, metrics, ram)
+            positive, mask, negative, negative_mask = encode_kept(request, torch, metrics, ram)
+            if full_schedule(request):
+                # The full model and the kept encoder together left about 4 GB of RAM free on a 40 GB machine: the
+                # model's blocks were paged and a step took 47.5 s, not 29.5 s. The next video loads it again (15 s).
+                release_encoder(torch)
+                metrics['text_encoder']['released'] = True
         ram.mark('after_load')
         emit('loaded', seconds=metrics['timings']['load_seconds'], resident_cache_hit=hit,
              total=request['steps'], completed_steps=0)
@@ -748,6 +796,14 @@ def generate(request, keep=False):
         elif request.get('image'):
             extra['image'] = first_frame(request['image'], request['width'], request['height'])
             metrics['first_frame'] = dict(source_size=list(extra['image'].info.get('source_size', ())), fit='cover')
+        if full_schedule(request):
+            # The full model: its own schedule for any step count, and a guidance pass against the negative prompt.
+            extra.update(FULL_GUIDANCE, negative_prompt_embeds=negative.to(device),
+                         negative_prompt_attention_mask=negative_mask.to(device))
+            metrics['schedule'] = dict(kind='full', **FULL_GUIDANCE)
+        else:
+            # The distilled model is trained for its 8 sigmas without any guidance pass.
+            extra.update(DISTILLED_GUIDANCE, sigmas=DISTILLED_SIGMA_VALUES)
         generator = torch.Generator('cpu').manual_seed(int(request['seed']) % (1 << 63))
         progress.start()
         sampling_started = last[0] = time.perf_counter()
@@ -755,10 +811,7 @@ def generate(request, keep=False):
             video, audio = pipe(
                 prompt_embeds=positive.to(device), prompt_attention_mask=mask.to(device),
                 width=request['width'], height=request['height'], num_frames=request['frames'],
-                frame_rate=24.0, num_inference_steps=steps, sigmas=DISTILLED_SIGMA_VALUES,
-                # The distilled model is trained to run without any guidance pass.
-                guidance_scale=1.0, audio_guidance_scale=1.0, stg_scale=0.0, audio_stg_scale=0.0,
-                modality_scale=1.0, audio_modality_scale=1.0,
+                frame_rate=24.0, num_inference_steps=steps,
                 generator=generator, output_type='np', return_dict=False, callback_on_step_end=on_step, **extra)
         torch.cuda.synchronize()
         ram.mark('after_decode')

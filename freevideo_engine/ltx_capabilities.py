@@ -23,6 +23,10 @@ ENCODER_SECONDS = 85.0
 # video then took 237 and 286 s where a kept start makes it about 130 and 156 s.
 CARD_FRAME_SECONDS = 80.0
 RELOAD_SECONDS = 135.0
+# The full model at Max (ltx_geometry.FULL_STEPS): its guidance pass doubles the batch. At 960 x 544 x 121 on the RTX
+# 3060 a step took 29.5 s alone and 32 s on average from the Create panel (the kept encoder given back first; 47.5 s
+# while it stayed, with the model paged), against about 15.3 s distilled. The model loads again: the kept one is distilled.
+FULL_STEP_FACTOR = 2.1
 JOIN_SECONDS = 10.0           # joining a film's shots took 4 to 6 s here (agent/productions.py, no earlier join to go by)
 PRESETS = (.5, .75, .86)
 RECOMMENDED = .5              # 960 x 544 at 16:9, 544 x 960 portrait: about 5 minutes for 5 s here
@@ -50,11 +54,15 @@ def start_seconds(cards=None):
 
 
 def estimate_seconds(width, height, frames, steps, cards=None, card_frame=False):
-    """Seconds for one generation; with `card_frame`, klein draws the first frame first and the models load again."""
+    """Seconds for one generation; with `card_frame`, klein draws the first frame first and the models load again.
+    A step count other than the distilled 8 is the full model's (Max): slower steps, and the model loads."""
     count = tokens(width, height, frames)
+    full = steps != lg.DISTILLED_STEPS
     start = max(start_seconds(cards), RELOAD_SECONDS) + CARD_FRAME_SECONDS if card_frame else start_seconds(cards)
-    return (start + FIRST_STEP_EXTRA + steps * (STEP_SECONDS_LINEAR * count + STEP_SECONDS_SQUARE * count ** 2)
-            + DECODE_SECONDS_PER_FRAME_MP * frames * width * height / 1e6)
+    if full:
+        start = max(start, RELOAD_SECONDS)
+    step = (STEP_SECONDS_LINEAR * count + STEP_SECONDS_SQUARE * count ** 2) * (FULL_STEP_FACTOR if full else 1.)
+    return start + FIRST_STEP_EXTRA + steps * step + DECODE_SECONDS_PER_FRAME_MP * frames * width * height / 1e6
 
 
 def agent_estimate(spec, chain, cards=None):
@@ -80,7 +88,8 @@ def agent_estimate(spec, chain, cards=None):
             # A later part starts with the models held: on the cards the worker holds now, else on one (not known
             # before it starts; with two the estimate is then the text encoder's 85 s too long).
             held = cards if index == 0 else max(1, cards)
-            total += estimate_seconds(shape['width'], shape['height'], frames, lg.DISTILLED_STEPS, cards=held,
+            total += estimate_seconds(shape['width'], shape['height'], frames,
+                                      _levels().get(spec.get('quality'), lg.DISTILLED_STEPS), cards=held,
                                       card_frame=drawn and index == 0)
         # After a card frame the models load again whatever the worker held: no wait a film could count once.
         return round(total), 0 if drawn else round(start_seconds(cards) - start_seconds(max(1, cards)))
@@ -110,9 +119,42 @@ def build(machine=None, *, aspect='16:9', size=None, task='t2va', **_):
         if klein_frames():
             estimate = lambda *args, **kw: estimate_seconds(*args, card_frame=True, **kw)
         task = 't2va'
-    return grid(machine, aspect=aspect, size=size, task=task, model='ltx23', fit=lg.fit, frames_for=lg.frames_for,
-                max_frames=lg.MAX_FRAMES, levels=lg.LEVELS, default_level=lg.DEFAULT_LEVEL, presets=PRESETS,
-                recommended=RECOMMENDED, seconds=SECONDS, estimate=estimate, basis='ltx23_rtx3060_measured')
+    result = grid(machine, aspect=aspect, size=size, task=task, model='ltx23', fit=lg.fit,
+                  frames_for=lg.frames_for, max_frames=lg.MAX_FRAMES, levels=_levels(),
+                  default_level=lg.DEFAULT_LEVEL, presets=PRESETS, recommended=RECOMMENDED, seconds=SECONDS,
+                  estimate=estimate, basis='ltx23_rtx3060_measured')
+    for name in _full_levels():
+        row = (result.get('tiers') or {}).get(name)
+        if row is not None:
+            # The page names the full model under Max (sampling_effort.js), and whether it is installed.
+            row.update(full_model=True, full_model_ready=_full_model_ready())
+    return result
+
+
+def _max_full():
+    try:
+        from .ltx_devices import max_full
+        return max_full()
+    except Exception:  # noqa: BLE001 -- the default
+        return True
+
+
+def _levels():
+    """Each level's steps: Max's depend on Settings' "Max quality uses" (ltx_devices.max_model)."""
+    return lg.levels(_max_full())
+
+
+def _full_levels():
+    return list(lg.FULL_LEVELS) if _max_full() else []
+
+
+def _full_model_ready():
+    try:
+        from .ltx_generate import full_model_ready, ltx_model
+        from .comfy_bridge import installation
+        return full_model_ready(ltx_model(installation(None)[0]))
+    except Exception:  # noqa: BLE001 -- not known: the bridge says so plainly if Max is chosen
+        return False
 
 
 def _card_frame_ready():
@@ -130,7 +172,8 @@ def page_settings():
         return dict(model='h3')
     return dict(model='ltx23', label='LTX-2.3', presets=list(PRESETS), recommended=RECOMMENDED,
                 max_pixels=lg.MAX_PIXELS / 1024 ** 2, min_seconds=SECONDS[0], max_seconds=SECONDS[-1],
-                default_seconds=5, levels=dict(lg.LEVELS), audio=True, keyframes=True, loras=True, cards=True,
+                default_seconds=5, levels=_levels(), full_levels=_full_levels(),
+                full_model_ready=_full_model_ready(), audio=True, keyframes=True, loras=True, cards=True,
                 card_frame=_card_frame_ready(),
                 notice='LTX-2.3 videos are under the LTX-2 Community License: free under USD 10 million annual '
                        'revenue, and say they are AI-generated wherever you publish them.')

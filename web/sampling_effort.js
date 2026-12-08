@@ -98,6 +98,8 @@ export function effortsFrom(grid) {
         if (!row || !Number.isInteger(row.steps) || typeof row.two_pass !== 'boolean') return tier;
         // Open-model modes keep each level's plan (the bridge knows the level by it) and say the steps the model runs.
         const wan = Number.isInteger(row.wan_steps) ? {wanSteps: row.wan_steps, wanModel: OPEN_MODEL_LABELS[grid.video_model] || 'Wan 2.2'} : {};
+        // LTX-2.3's Max runs the full model (ltx_capabilities.build), which may not be installed.
+        if (row.full_model === true) Object.assign(wan, {fullModel: true, fullReady: row.full_model_ready !== false});
         return {...tier, ...wan, steps: row.steps, twoPass: row.two_pass,
             stepCache: 'step_cache' in row ? stepCacheOf(row.step_cache) : tier.stepCache,
             upscale: !row.two_pass ? 2 : 'upscale' in row ? upscaleOf(row.upscale) : tier.upscale};
@@ -178,7 +180,10 @@ export function createSamplingEffort(t, {onChange, onPreview = () => {}, levels 
     const knob = el('span', 'fv-effort-knob'); track.append(knob); rail.append(track);
     knob.addEventListener('animationend', () => knob.classList.remove('fv-effort-pop'));
     const names = el('div', 'fv-effort-names');
-    const nameUse = tier => tier.wanSteps ? t('{steps} steps with {model}', '{model} {steps} 步', { steps: tier.wanSteps, model: tier.wanModel })
+    const nameUse = tier => tier.fullModel ? (tier.fullReady
+            ? t('{steps} steps with the full {model} model: tidier, much slower', '{model} 完整模型 {steps} 步：更整洁，慢很多', { steps: tier.wanSteps, model: tier.wanModel })
+            : t('Needs the full {model} model, which is not installed', '需要 {model} 完整模型（未安装）', { model: tier.wanModel }))
+        : tier.wanSteps ? t('{steps} steps with {model}', '{model} {steps} 步', { steps: tier.wanSteps, model: tier.wanModel })
         : tier.fast ? fastUse || t(...FAST_OPTION_TEXT) : tier.twoPass
         ? (tier.upscale < 2 ? t('{steps} + 3 steps from a larger first pass: more detail', '两遍 {steps} + 3 步，一采更大、细节更多', { steps: tier.steps })
             : efforts.some(level => level.fast) ? t('{steps} + 3 steps in two passes: quick', '两遍 {steps} + 3 步，速度较快', { steps: tier.steps })
@@ -413,11 +418,14 @@ export function createSamplingEffort(t, {onChange, onPreview = () => {}, levels 
     }
     // The machine's own table (effortsFrom); the names stay, the plans follow the machine.
     function setLevels(next) {
+        // An open model's steps (and LTX-2.3's full model at Max) change only the names' tooltips (openModelLevels).
+        const said = (a, b) => (a.unavailable || '') === (b?.unavailable || '') && a.wanSteps === b?.wanSteps
+            && a.fullModel === b?.fullModel && a.fullReady === b?.fullReady;
         const same = (a, b) => a.steps === b.steps && a.twoPass === b.twoPass && a.stepCache === b.stepCache && a.upscale === b.upscale
-            && (a.unavailable || '') === (b.unavailable || '');
+            && said(a, b);
         if (!next || (next.length === efforts.length && macLevels.has(next) === macLevels.has(efforts)
             && next.every((tier, i) => same(tier, efforts[i])))) return;
-        const rebuilt = next.length !== efforts.length || next.some((tier, i) => (tier.unavailable || '') !== (efforts[i]?.unavailable || ''));
+        const rebuilt = next.length !== efforts.length || next.some((tier, i) => !said(tier, efforts[i]));
         efforts = next;
         if (rebuilt) buildScale();
         update({baseSteps: currentSteps, refineSteps: currentRefine, twoPass, stepCache, upscale, disabled, reason, fast: fastNow});

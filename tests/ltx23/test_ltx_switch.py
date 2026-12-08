@@ -141,7 +141,11 @@ class LtxMode(unittest.TestCase):
         from freevideo_engine.comfy_capabilities import open_grid
         grid = open_grid({'aspect': '9:16'})
         self.assertEqual((grid['status'], grid['video_model']), ('ready', 'ltx23'))
-        self.assertEqual({row['wan_steps'] for row in grid['tiers'].values()}, {8})
+        # Light, Medium and High run the distilled 8 steps; Max the full model's 30 (ltx_geometry.LEVELS).
+        self.assertEqual({name: row['wan_steps'] for name, row in grid['tiers'].items()},
+                         dict(light=8, medium=8, high=8, max=30))
+        self.assertTrue(grid['tiers']['max']['full_model'])
+        self.assertNotIn('full_model', grid['tiers']['high'])
         made = [(s['wan_size']['width'], s['wan_size']['height']) for s in grid['sizes']]
         self.assertIn((544, 960), made)
         self.assertEqual(grid['lengths'][-1], dict(seconds=10, frames=241))
@@ -317,8 +321,49 @@ class Refusals(unittest.TestCase):
 
     def test_steps(self):
         self.assertEqual(lg.steps_for('high'), 8)
+        self.assertEqual(lg.steps_for('max'), lg.FULL_STEPS)
+        self.assertEqual([name for name in lg.LEVELS if lg.full_level(name)], ['max'])
         with self.assertRaises(ValueError):
-            lg.steps_for(steps=30)
+            lg.steps_for(steps=20)
+
+    def test_max_runs_the_full_model(self):
+        # Measured: the full model at 30 steps, 960 x 544 x 121 on the RTX 3060 alone, from a fresh start: 1078 s.
+        import tempfile
+        from freevideo_engine import ltx_capabilities as lc
+        from freevideo_engine import ltx_generate as lgen
+        full = lc.estimate_seconds(960, 544, 121, lg.FULL_STEPS, cards=0)
+        self.assertTrue(950 <= full <= 1250, full)
+        # With the distilled model kept, Max loads the full one: never the kept start's few seconds.
+        self.assertGreater(lc.estimate_seconds(960, 544, 121, lg.FULL_STEPS, cards=2),
+                           lc.RELOAD_SECONDS + lg.FULL_STEPS * 25)
+        with tempfile.TemporaryDirectory() as folder:
+            distilled = Path(folder) / lgen.MODEL_FOLDER
+            with self.assertRaises(lgen.LtxSetupError) as said:
+                lgen.ltx_full_model(distilled, {})
+            self.assertIn('Choose High or lower', str(said.exception))
+            dev = Path(folder) / lgen.FULL_MODEL_FOLDER
+            # Ready only when every file of the pinned full model is there at its size (ltx_pack_full.json).
+            from freevideo_engine import ltx_pack
+            tiny = dict(files=[dict(file='transformer/a.safetensors', bytes=3, sha256='0' * 64)])
+            with mock.patch.object(ltx_pack, 'catalog', return_value=tiny):
+                (dev / 'transformer').mkdir(parents=True)
+                self.assertFalse(lgen.full_model_ready(distilled, {}))   # a download stopped halfway
+                (dev / 'transformer' / 'a.safetensors').write_bytes(b'abc')
+                self.assertEqual(lgen.ltx_full_model(distilled, {}), dev)
+            self.assertEqual(lgen.full_model_folder(distilled, {lgen.LTX_FULL_MODEL_ENV: folder}), Path(folder))
+            shape = lg.geometry(960, 544, seconds=5)
+            request = lgen.worker_request('x', shape, lg.FULL_STEPS, 1, 'o.mp4', 'm.json', distilled, full_model=dev)
+            self.assertEqual((request['model'], request['schedule'], request['encoder_model'], request['steps']),
+                             (str(dev), 'full', str(distilled), 30))
+            self.assertNotIn('schedule', lgen.worker_request('x', shape, 8, 1, 'o.mp4', 'm.json', distilled))
+            # The 4-bit text encoder copy is the distilled folder's, not made again for the full model.
+            from freevideo_engine import ltx_worker
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop(ltx_worker.CACHE_ENV, None)
+                self.assertEqual(ltx_worker.encoder_cache(request).name, lgen.MODEL_FOLDER + '-text-encoder-nf4')
+            ltx_worker.validate(dict(request, prompt='x'))
+            with self.assertRaises(ltx_worker.LtxUnsupported):
+                ltx_worker.validate(dict(request, schedule=None))
 
     def test_agent_plan(self):
         spec = dict(kind='generate', width=1344, height=768, seconds=10, quality='medium', base_steps=8,
@@ -1385,6 +1430,30 @@ class SecondCard(unittest.TestCase):
                                         second_gpu='RTX 3060 Ti')['second_gpu'], 'RTX 3060 Ti')
 
 
+    def test_max_quality_uses_setting(self):
+        # Settings > Models "Max quality uses": the full model by default; the distilled one makes Max run like High.
+        from freevideo_engine import ltx_devices as ld
+        with tempfile.TemporaryDirectory() as folder:
+            env = {'FREEVIDEO_HOME': folder}
+            self.assertEqual(ld.max_model(env), 'full')
+            ld.save_choice('off', env)
+            ld.choose_max('distilled', env)
+            self.assertEqual(ld.max_model(env), 'distilled')
+            self.assertEqual(ld.saved_choice(env), 'off')  # the second card's choice is kept beside it
+            self.assertEqual(ld.max_model(dict(env, FREEVIDEO_LTX_MAX_MODEL='full')), 'full')
+            with self.assertRaises(ValueError):
+                ld.choose_max('fast', env)
+            self.assertEqual(lg.levels(ld.max_full(env)), dict(light=8, medium=8, high=8, max=8))
+            self.assertFalse(lg.full_level('max', ld.max_full(env)))
+            with mock.patch.dict(os.environ, env):
+                os.environ.pop('FREEVIDEO_LTX_MAX_MODEL', None)
+                self.assertEqual(ltx_capabilities._levels()['max'], 8)
+                self.assertEqual(ltx_capabilities._full_levels(), [])
+                ld.choose_max('full')
+                self.assertEqual(ltx_capabilities._levels()['max'], lg.FULL_STEPS)
+                self.assertEqual(ltx_capabilities._full_levels(), ['max'])
+
+
 FAKE_WORKER = r'''
 import json, sys
 for line in sys.stdin:
@@ -1768,6 +1837,61 @@ class LtxSetup(unittest.TestCase):
             self.assertEqual([s['id'] for s in sources], ['official', 'hf-mirror'])
             self.assertTrue(all('/%s/resolve/%s/' % (spec['repo'], spec['revision']) in s['url'] for s in sources))
         self.assertGreater(ltx_pack.total_bytes(spec), 90e9)
+
+    def test_full_catalog_shares_the_distilled_files(self):
+        # The full model Max runs (Settings > Models downloads it): LTX's own repository only, and the files it shares
+        # with the distilled model (same name and sha256) are linked, so about 38 GB is downloaded.
+        from freevideo_engine import ltx_pack
+        spec = ltx_pack.catalog(ltx_pack.FULL_CATALOG)
+        self.assertEqual(spec['repo'], 'diffusers/LTX-2.3-Diffusers')
+        self.assertRegex(spec['revision'], '^[0-9a-f]{40}$')
+        text = (PACKAGE / ltx_pack.FULL_CATALOG).read_text(encoding='utf-8').lower()
+        for word in ('h3', 'vdn', 'minimax', 'qwen-image'):
+            self.assertNotIn(word, text)
+        for row in spec['files']:
+            self.assertRegex(row['sha256'], '^[0-9a-f]{64}$')
+        names = {row['file'] for row in spec['files']}
+        self.assertEqual(names, {row['file'] for row in ltx_pack.catalog()['files']})  # the same layout
+        distilled = {row['file']: row['sha256'] for row in ltx_pack.catalog()['files']}
+        own = sum(row['bytes'] for row in spec['files'] if distilled.get(row['file']) != row['sha256'])
+        self.assertTrue(35e9 < own < 41e9, own)
+        self.assertTrue(any(name.startswith('transformer/') and distilled[name] != row['sha256']
+                            for row in spec['files'] for name in [row['file']]))
+        pyproject = (PACKAGE.parent / 'pyproject.toml').read_text(encoding='utf-8')
+        self.assertIn('"%s"' % ltx_pack.FULL_CATALOG, pyproject)
+
+    def test_full_model_links_checked_shared_files(self):
+        import hashlib, tempfile
+        from freevideo_engine import ltx_pack
+        shared, own, unchecked = b'text encoder', b'full transformer', b'vae weights'
+        row = lambda name, data: dict(file=name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        distilled_spec = dict(files=[row('text_encoder/a.safetensors', shared), row('vae/b.safetensors', unchecked),
+                                     row('transformer/c.safetensors', b'distilled transformer')])
+        full_spec = dict(files=[row('text_encoder/a.safetensors', shared), row('vae/b.safetensors', unchecked),
+                                row('transformer/c.safetensors', own)])
+        with tempfile.TemporaryDirectory() as folder:
+            distilled, full = Path(folder) / 'distilled', Path(folder) / 'full'
+            for item, data in zip(distilled_spec['files'], (shared, unchecked, b'distilled transformer')):
+                (distilled / item['file']).parent.mkdir(parents=True, exist_ok=True)
+                (distilled / item['file']).write_bytes(data)
+            # Only a file the distilled folder has checked is linked.
+            ltx_pack.install(distilled, spec=dict(files=distilled_spec['files'][:1]), engine_root=folder,
+                             download=False)
+            before = ltx_pack.status(full, full_spec, (distilled, distilled_spec))
+            self.assertEqual((before['shared'], before['missing_bytes'], before['total_bytes']),
+                             (1, len(unchecked) + len(own), len(unchecked) + len(own)))
+            with self.assertRaises(ltx_pack.PackError) as caught:
+                ltx_pack.install(full, spec=full_spec, engine_root=folder, download=False,
+                                 shared=(distilled, distilled_spec))
+            self.assertEqual(caught.exception.details['files'], ['vae/b.safetensors', 'transformer/c.safetensors'])
+            self.assertTrue(os.path.samefile(full / 'text_encoder/a.safetensors', distilled / 'text_encoder/a.safetensors'))
+            after = ltx_pack.status(full, full_spec)
+            self.assertEqual((after['unchecked'], after['missing']), ([], ['vae/b.safetensors', 'transformer/c.safetensors']))
+            # A link already there (made by hand) counts as checked without reading it again.
+            (full / ltx_pack.RECEIPTS).unlink()
+            receipts = {}
+            self.assertEqual(ltx_pack.link_shared(full, (distilled, distilled_spec), full_spec, receipts), 1)
+            self.assertIn('text_encoder/a.safetensors', receipts)
 
     def test_folder_checked_once_and_strangers_set_aside(self):
         import hashlib, tempfile

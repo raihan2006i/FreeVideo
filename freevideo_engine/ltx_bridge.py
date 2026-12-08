@@ -264,7 +264,8 @@ def steps_for(base_steps, two_pass, refine_steps, step_cache, upscale_factor, fa
     from .comfy_bridge import request_level
     level = request_level(fast_mode, base_steps, two_pass, refine_steps, step_cache, upscale_factor)
     if level in ltx_geometry.LEVELS:
-        return level, ltx_geometry.LEVELS[level]
+        from .ltx_devices import max_full
+        return level, ltx_geometry.levels(max_full())[level]
     _refuse('A custom step plan (choose a Quality level)')
 
 
@@ -307,7 +308,8 @@ def agent_plan(result, spec):
     if level not in ltx_geometry.LEVELS:
         level = steps_for(spec['base_steps'], spec['two_pass'], spec['refine_steps'], spec.get('step_cache'),
                           spec.get('upscale'))[0]
-    steps = ltx_geometry.LEVELS[level]
+    from .ltx_devices import max_full
+    steps = ltx_geometry.levels(max_full())[level]
     result['geometry'] = dict(width=shape['width'], height=shape['height'], frames=shape['frames'],
                               seconds=shape['seconds'], fps=shape['fps'], video_model='ltx23')
     result['sampling'] = dict(two_pass=False, total_steps=steps, level=level, video_model='ltx23',
@@ -408,6 +410,11 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
     shape = validate_request(width, height, seconds, frames=frames, continue_from=continue_from)
     source = Path(source or source_root()).resolve()
     root, machine, python, model, environment, second = worker_setup(source, environ)
+    full_model = None
+    from .ltx_devices import max_full
+    if ltx_geometry.full_level(level, max_full(environ)):
+        from .ltx_generate import ltx_full_model
+        full_model = ltx_full_model(model, environment)  # a plain message when it is not installed
     run = Path(output_directory).resolve() / 'FreeVideo' / time.strftime('%Y-%m-%d', time.gmtime()) / uuid.uuid4().hex
     run.mkdir(parents=True, exist_ok=False)
     output = run / 'video.mp4'
@@ -425,9 +432,11 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
                                '--seed', str(seed), '--steps', str(steps)]
     state = {'status': 'starting', 'video_model': 'ltx23', 'geometry': shape, 'seed': seed, 'installation': str(root),
              'command': shown_command, 'output': str(output), 'source': str(source), 'steps': steps,
-             'model': str(model)}
+             'model': str(full_model or model)}
     if level:
         state['level'] = level
+    if full_model:
+        state['schedule'] = 'full'
     if second:
         state['second_gpu'] = second.name
     try:
@@ -511,7 +520,8 @@ def generate(prompt, width, height, seconds, seed, output_directory, *,
                                                 'uses the cards\' words only.')
         request = worker_request(prompt, shape, steps, seed, output, run / 'video.engine.json', model,
                                  image=keys.get('first'), last=keys.get('last'), middle=keys.get('middle'),
-                                 second_gpu=second.name if second else None, loras=keys.get('loras'))
+                                 second_gpu=second.name if second else None, loras=keys.get('loras'),
+                                 full_model=full_model)
         if not request['prompt'] and allow_empty_prompt is not True:
             raise ValueError('The prompt is empty for LTX-2.3.')
         save(staged, request)

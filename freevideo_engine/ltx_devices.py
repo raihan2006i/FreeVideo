@@ -13,6 +13,10 @@ user's CUDA_VISIBLE_DEVICES and FREEVIDEO_GPU_ALLOW allow), off, or a card's nvi
 Without that variable the choice made in Settings > Models (saved in the installation's ltx-settings.json) applies. A
 card named there, or by the variable, is used even when the user's CUDA_VISIBLE_DEVICES leaves it out: people often set
 that variable to choose FreeVideo's main card, not to keep FreeVideo off the others.
+
+The same file keeps Settings' "Max quality uses": the full model (the default; about 44 GB more on disk and most of
+40 GB of system memory) or the distilled one, which makes Max run like High. FREEVIDEO_LTX_MAX_MODEL (full or
+distilled) decides instead when it is set.
 """
 import json
 import os
@@ -73,13 +77,54 @@ def save_choice(value, environ=None):
     """Save 'auto', 'off' or a card's UUID (the other settings in the file are kept)."""
     if not (value in ('auto', 'off') or (isinstance(value, str) and value.upper().startswith('GPU-') and len(value) < 80)):
         raise ValueError('Invalid second card')
+    _save(KEY, value, environ)
+
+
+MAX_KEY = 'max_model'
+MAX_SETTING = 'FREEVIDEO_LTX_MAX_MODEL'
+MAX_MODELS = ('full', 'distilled')
+
+
+def max_model(environ=None):
+    """What the Max level runs: 'full' (the default) or 'distilled' (the variable, else Settings)."""
+    environ = os.environ if environ is None else environ
+    value = (environ.get(MAX_SETTING) or '').strip().lower()
+    if value in MAX_MODELS:
+        return value
+    try:
+        value = json.loads(_saved_path(environ).read_text(encoding='utf-8')).get(MAX_KEY)
+    except Exception:  # noqa: BLE001 -- nothing saved: the default
+        return 'full'
+    return value if value in MAX_MODELS else 'full'
+
+
+def max_full(environ=None):
+    """Whether the Max level runs the full model (ltx_geometry.levels)."""
+    return max_model(environ) == 'full'
+
+
+def max_settings(environ=None):
+    """Settings > Models: what Max runs, whether the variable decides instead, and whether the full model is there."""
+    environ = os.environ if environ is None else environ
+    from .ltx_capabilities import _full_model_ready
+    return dict(choice=max_model(environ), variable=(environ.get(MAX_SETTING) or '').strip().lower() in MAX_MODELS,
+                full_ready=_full_model_ready())
+
+
+def choose_max(value, environ=None):
+    if value not in MAX_MODELS:
+        raise ValueError('Invalid Max model')
+    _save(MAX_KEY, value, environ)
+
+
+def _save(key, value, environ=None):
     path = _saved_path(environ)
     try:
         current = json.loads(path.read_text(encoding='utf-8'))
         current = current if isinstance(current, dict) else {}
     except Exception:  # noqa: BLE001 -- a new or unreadable file starts afresh
         current = {}
-    current[KEY] = value
+    current[key] = value
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_name(path.name + '.tmp')
     staged.write_text(json.dumps(current, indent=2), encoding='utf-8')

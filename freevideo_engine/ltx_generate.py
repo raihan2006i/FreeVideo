@@ -19,6 +19,11 @@ MODEL_FOLDER = 'LTX-2.3-Distilled-Diffusers'
 REPOSITORY = 'diffusers/LTX-2.3-Distilled-Diffusers'
 LTX_PYTHON_ENV, LTX_MODEL_ENV = 'FREEVIDEO_LTX_PYTHON', 'FREEVIDEO_LTX_MODEL'
 SETUP_HINT = 'Download %s into <FreeVideo engine folder>/models/ltx23/ or set %%s.' % REPOSITORY
+# The full (dev) model the Max level runs (ltx_geometry.FULL_LEVELS), beside the distilled folder. Its text encoder,
+# tokenizer, decoders and connector shards are the distilled repository's files (same hashes); the transformer differs.
+FULL_MODEL_FOLDER = 'LTX-2.3-Dev-Diffusers'
+FULL_REPOSITORY = 'diffusers/LTX-2.3-Diffusers'
+LTX_FULL_MODEL_ENV = 'FREEVIDEO_LTX_FULL_MODEL'
 MODEL_PARTS = ('model_index.json', 'transformer', 'text_encoder', 'tokenizer', 'connectors', 'vae', 'audio_vae',
                'vocoder', 'scheduler')
 
@@ -61,8 +66,33 @@ def ltx_model(root=None, environ=None):
     return chosen
 
 
+def full_model_folder(distilled, environ=None):
+    """Where the full LTX-2.3 model is looked for: FREEVIDEO_LTX_FULL_MODEL, or beside the distilled folder."""
+    environ = os.environ if environ is None else environ
+    chosen = environ.get(LTX_FULL_MODEL_ENV)
+    return Path(chosen).expanduser() if chosen else Path(distilled).with_name(FULL_MODEL_FOLDER)
+
+
+def full_model_ready(distilled, environ=None):
+    """Every file of the pinned full model is there at its size (ltx_pack_full.json; no weights read), so a download
+    stopped halfway is not taken for the model."""
+    from .ltx_pack import FULL_CATALOG, catalog, status
+    folder = full_model_folder(distilled, environ)
+    return folder.is_dir() and not status(folder, catalog(FULL_CATALOG))['missing']
+
+
+def ltx_full_model(distilled, environ=None):
+    """The full LTX-2.3 model folder for the Max level, or a plain message when it is not there."""
+    folder = full_model_folder(distilled, environ)
+    if not full_model_ready(distilled, environ):
+        raise LtxSetupError('The Max quality level runs the full LTX-2.3 model, which is not installed (%s). Choose '
+                            'High or lower, download it in Settings > Models (about 38 GB beside the model you have), '
+                            'or set "Max quality uses" there to the distilled model.' % folder)
+    return folder
+
+
 def worker_request(prompt, shape, steps, seed, output, metrics, model, *, image=None, audio='generated',
-                   gpu_budget_bytes=None, second_gpu=None, last=None, middle=None, loras=None):
+                   gpu_budget_bytes=None, second_gpu=None, last=None, middle=None, loras=None, full_model=None):
     from .ltx_prompt import flatten
     request = dict(model=str(model), prompt=flatten(prompt), width=shape['width'], height=shape['height'],
                    frames=shape['frames'], steps=int(steps), seed=int(seed), output=str(output), metrics=str(metrics),
@@ -79,6 +109,10 @@ def worker_request(prompt, shape, steps, seed, output, metrics, model, *, image=
         request['gpu_budget_bytes'] = int(gpu_budget_bytes)
     if second_gpu:
         request['second_gpu'] = str(second_gpu)  # the worker's cuda:1 (ltx_devices)
+    if full_model:
+        # Max: the full model's transformer with a guidance pass; the 4-bit text encoder copy stays the distilled
+        # folder's (the same text encoder), so it is neither made twice nor rebuilt while a video model is held.
+        request.update(model=str(full_model), schedule='full', encoder_model=str(model))
     return request
 
 

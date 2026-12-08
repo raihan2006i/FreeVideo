@@ -58,7 +58,7 @@ import { requestText, shownRewrite } from './prompt_sections.js';
 import { createRequestAssets, enabledLoras, referenceFiles } from './request_assets.js';
 import { promptDraftTrouble, rememberPromptDraft, restorePromptDraft, savePromptDraft, trackPromptDraft, watchPromptDraftTrouble } from './prompt_draft.js';
 import { canvasDimensions, imageSizeSelection } from './studio_size.js';
-import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE, LORAS, ltxLora, CARDS, CARD_FRAME, LTX } from './video_engine.js';
+import { ENGINE_LABEL, MAX_SECONDS, MIN_SECONDS, PIXELS_MAX as ENGINE_PIXELS_MAX, RECOMMENDED_PIXELS, SIZE_PRESETS, VIDEO_ENGINE, WAN, KEYFRAMES, ENGINE_NOTICE, LORAS, ltxLora, CARDS, CARD_FRAME, LTX, openModelLevels } from './video_engine.js';
 import { readablePrompt, withoutUnmentioned, withPictureRecord, ltxTask, cardFrameSwitch } from './ltx_cards.js';
 import { createCapabilityView, capabilityContext, setupNote } from './capability_view.js';
 import { createOtherUsageNotice } from './other_usage.js';
@@ -1275,8 +1275,10 @@ export function openStudio(node, {extendFrom = null} = {}) {
     // The planner's answer for this machine (capabilities.fast_mode): no answer lists no Fast level.
     // Listed only once the files are known to be published; until then the four levels. An installation whose model does
     // not run it sees it greyed, with the model it needs (fastUnavailableText).
-    const fastLevels = () => withFastLevel(effortsFrom(fastGrid), fastOffer && fastPack.published === true ? fastOffer : null,
-                                           !fastOffer && widget(node, 'fast_mode') ? fastUnavailableText(t, fastGrid) : '');
+    const fastLevels = () => openModelLevels(withFastLevel(effortsFrom(fastGrid), fastOffer && fastPack.published === true ? fastOffer : null,
+                                           !fastOffer && widget(node, 'fast_mode') ? fastUnavailableText(t, fastGrid) : ''));
+    // Open-model modes: the steps the model runs at each level (and LTX-2.3's full model at Max) in the level tooltips.
+    if (WAN) effort.setLevels(fastLevels());
     function applyFastOffer(grid) {
         fastGrid = grid;
         if (fastAnswered(grid)) fastOffer = widget(node, 'fast_mode') ? fastOfferOf(grid) : null;
@@ -3923,7 +3925,10 @@ export function openStudio(node, {extendFrom = null} = {}) {
         if (parts) levelUse.dataset.tone = 'warning'; else delete levelUse.dataset.tone;
         // Wan 2.2 mode: the level's own words, then the steps Wan runs for it (/freevideo/video-model's levels).
         const wanSteps = WAN && tier ? (tier.wanSteps || VIDEO_ENGINE.levels?.[String(tier.name).toLowerCase()]) : 0;
-        const said = wanSteps ? t(...(LEVEL_WORDS[tier.name] || ['', ''])) + ' · ' + t('{steps} steps with {model}', '{model} {steps} 步', { steps: wanSteps, model: ENGINE_LABEL })
+        // LTX-2.3 mode: Light, Medium and High run the same distilled model; Max runs the full one (ltx_geometry.LEVELS).
+        const words = LTX ? (tier?.fullModel ? (tier.fullReady ? ['The full model: tidier, much slower', '完整模型：更整洁，慢很多'] : ['Needs the full model (not installed)', '需要完整模型（未安装）'])
+            : ['The fast distilled model', '快速蒸馏模型']) : LEVEL_WORDS[tier?.name];
+        const said = wanSteps ? t(...(words || ['', ''])) + ' · ' + t('{steps} steps with {model}', '{model} {steps} 步', { steps: wanSteps, model: ENGINE_LABEL })
             : parts ? fastPartsWords() : tier?.fast && fastParts() ? '' : tier?.fast && fastPack.needs() ? fastPack.needs() : tier?.name === 'Light' && effort.levels().some(level => level.fast) ? t('Quick, for trying ideas', '速度较快，适合试效果') : tier ? t(...(LEVEL_WORDS[tier.name] || ['', ''])) : t('Custom steps', '自定义步数');
         if (levelUse.textContent !== said) levelUse.textContent = said;
         if (ENGINE_NOTICE && levelUse.title !== ENGINE_NOTICE) levelUse.title = ENGINE_NOTICE;

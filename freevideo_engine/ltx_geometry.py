@@ -17,10 +17,14 @@ DEFAULT_WIDTH, DEFAULT_HEIGHT = 1280, 704
 # model sees how things move and carries on; those frames are not saved again (ltx_worker).
 CONTEXT_FRAMES = 17
 
-# The distilled model has one schedule: 8 steps with no guidance pass (diffusers DISTILLED_SIGMA_VALUES). Every
-# FreeVideo quality name runs it until a slower, more detailed recipe is measured.
+# The distilled model has one schedule: 8 steps with no guidance pass (diffusers DISTILLED_SIGMA_VALUES). Light,
+# Medium and High run it. Max runs the full (dev) model, 30 steps with a guidance pass (ltx_worker FULL_GUIDANCE):
+# measured on an RTX 3060 at 960 x 544 x 121, 30 s a step against 16 s, 15 minutes of sampling against 2; calmer,
+# with the card's details kept, but no motion the distilled model cannot make (an umbrella still did not open).
 DISTILLED_STEPS = 8
-LEVELS = {'light': DISTILLED_STEPS, 'medium': DISTILLED_STEPS, 'high': DISTILLED_STEPS, 'max': DISTILLED_STEPS}
+FULL_STEPS = 30
+FULL_LEVELS = ('max',)
+LEVELS = {'light': DISTILLED_STEPS, 'medium': DISTILLED_STEPS, 'high': DISTILLED_STEPS, 'max': FULL_STEPS}
 DEFAULT_LEVEL = 'medium'
 
 
@@ -92,10 +96,22 @@ def geometry(width=DEFAULT_WIDTH, height=DEFAULT_HEIGHT, frames=None, seconds=No
                 adjusted=(w, h, count) != (int(width), int(height), int(requested)))
 
 
+def levels(max_full=True):
+    """Each level's steps. With Settings' "Max quality uses" on the distilled model (ltx_devices.max_full), Max runs
+    the distilled 8 steps like the other levels."""
+    return dict(LEVELS) if max_full else {name: DISTILLED_STEPS for name in LEVELS}
+
+
+def full_level(level, max_full=True):
+    """Whether a quality level runs the full LTX-2.3 model rather than the distilled one."""
+    return bool(max_full) and level in FULL_LEVELS
+
+
 def steps_for(level=None, steps=None):
-    """The distilled schedule's step count. Other counts are refused: the model is trained for these 8."""
-    if steps is not None and int(steps) != DISTILLED_STEPS:
-        raise LtxGeometryError('LTX-2.3 Distilled runs %d steps; it cannot run %s.' % (DISTILLED_STEPS, steps))
+    """A level's step count. Other counts are refused: the distilled model is trained for its 8, and Max runs 30."""
+    if steps is not None and int(steps) not in LEVELS.values():
+        raise LtxGeometryError('LTX-2.3 runs %d steps (or %d with the full model at Max); it cannot run %s.'
+                               % (DISTILLED_STEPS, FULL_STEPS, steps))
     level = level or DEFAULT_LEVEL
     if level not in LEVELS:
         raise LtxGeometryError('Unknown LTX-2.3 quality level: %s (use %s).' % (level, ', '.join(LEVELS)))

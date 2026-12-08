@@ -7,17 +7,26 @@ import { gib } from './settings_words.js';
 
 export function openVideoCard({api, t, ltx, label, isOpen}) {
     const wrap = el('div', 'st-open-video');
+    if (!ltx) {
+        const r = row({iconName: 'cube', title: label, sub: '', cls: 'st-mrow'});
+        wrap.append(groupHead(t('Video model', '视频模型')), card(r.element));
+        r.sub.textContent = t('Installed and repaired by the FreeVideo launcher', '由 FreeVideo 启动器安装和修复');
+        return {element: wrap};
+    }
+    wrap.append(groupHead(t('Video model', '视频模型')), card(modelRow({api, t, label, isOpen, route: '/freevideo/ltx-model'})));
+    wrap.append(secondCard({api, t}), maxModel({api, t, label, isOpen}));
+    return {element: wrap};
+}
+
+// One LTX-2.3 model folder's row (freevideo_engine/ltx_pack.Installer at `route`): its state, and one check-and-repair
+// (or, for the full model, its download) at a time. The full model's shared files are linked, not counted.
+function modelRow({api, t, label, isOpen, route, full = false, changed = () => {}}) {
     const r = row({iconName: 'cube', title: label, sub: '', cls: 'st-mrow'});
     const size = el('span', 'st-sz');
     const act = button(t('Check files', '检查文件'), {iconName: 'check', kind: 'fill'}); act.hidden = true;
     const stop = button(t('Stop', '停止'), {iconName: 'stop'}); stop.hidden = true;
     const meter = bar('st-mbar'); meter.hidden = true;
     r.end.append(size, act, stop); r.element.append(meter);
-    wrap.append(groupHead(t('Video model', '视频模型')), card(r.element));
-    if (!ltx) {
-        r.sub.textContent = t('Installed and repaired by the FreeVideo launcher', '由 FreeVideo 启动器安装和修复');
-        return {element: wrap};
-    }
     let timer;
     const say = (text, cls = '') => { r.sub.textContent = text; r.sub.className = cls; r.sub.hidden = !text; };
     const FAILED = {
@@ -27,14 +36,18 @@ export function openVideoCard({api, t, ltx, label, isOpen}) {
         busy: ['The model is being checked or downloaded elsewhere. Try again shortly.', '模型正在别处检查或下载，请稍后重试。'],
     };
     async function call(options) {
-        const response = await api.fetchApi('/freevideo/ltx-model', {cache: 'no-store', ...options});
+        const response = await api.fetchApi(route, {cache: 'no-store', ...options});
         const value = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(value.reason || response.statusText);
         return value;
     }
+    let running = false;
     function paint(value) {
         clearTimeout(timer);
         const install = value?.install || {state: 'idle'};
+        // A check or download just ended: whatever says whether the model is there reads it again.
+        if (running && install.state !== 'running') changed();
+        running = install.state === 'running';
         act.hidden = stop.hidden = meter.hidden = true;
         size.textContent = value?.total_bytes ? t('About {size}', '约 {size}', {size: gib(value.total_bytes)}) : '';
         r.element.querySelector('.st-ic').classList.toggle('is-ok', !!value?.ready && install.state !== 'running');
@@ -53,14 +66,19 @@ export function openVideoCard({api, t, ltx, label, isOpen}) {
             return;
         }
         const missing = value.missing?.length || 0, unchecked = value.unchecked?.length || 0;
-        if (install.state === 'failed') say(t(...(FAILED[install.reason] || ["The check didn't finish. Try again.", '检查未完成，请重试。'])), 'is-warn');
+        // The full model with none of its own files yet (the shared ones are linked, not counted): not installed.
+        const all = full && missing > 0 && value.missing_bytes >= value.total_bytes;
+        if (full && all && install.state === 'idle') say(t('Not installed · Max needs it unless it uses the distilled model', '未安装 · 最高画质需要它（除非改用蒸馏模型）'));
+        else if (install.state === 'failed') say(t(...(FAILED[install.reason] || ["The check didn't finish. Try again.", '检查未完成，请重试。'])), 'is-warn');
         else if (install.state === 'cancelled') say(t('Stopped; downloaded parts are kept', '已停止，已下载的部分会保留'), 'is-warn');
         else if (missing) say(t('{count} files missing · {size} to download', '缺少 {count} 个文件 · 需下载 {size}', {count: missing, size: gib(value.missing_bytes)}), 'is-warn');
         else if (unchecked) say(t('{count} files not checked yet', '{count} 个文件尚未检查', {count: unchecked}));
         else say(t('Ready · every file matches the pinned release', '已就绪 · 所有文件与固定版本一致'));
         if (missing || unchecked || install.state === 'failed' || install.state === 'cancelled') {
             act.hidden = false;
-            act.replaceChildren(icon(missing ? 'down' : 'check', 'fv-i s'), el('span', 'st-btn-t', missing ? t('Download missing', '下载缺少的文件') : t('Check files', '检查文件')));
+            const words = full && all ? t('Download · {size}', '下载 · {size}', {size: gib(value.missing_bytes)})
+                : missing ? t('Download missing', '下载缺少的文件') : t('Check files', '检查文件');
+            act.replaceChildren(icon(missing ? 'down' : 'check', 'fv-i s'), el('span', 'st-btn-t', words));
             tip(act, missing ? t('Download missing', '下载缺少的文件') : t('Check files', '检查文件'),
                 missing ? t('Fetch only the missing files from the pinned release; nothing of MiniMax H3', '只从固定版本下载缺少的文件，不含任何 MiniMax H3 文件')
                     : t('Hash-check the files once; later checks read nothing', '对文件做一次校验，之后不再重复读取'));
@@ -76,8 +94,47 @@ export function openVideoCard({api, t, ltx, label, isOpen}) {
     stop.onclick = async () => { try { paint(await post('cancel')); } catch { /* the next read says */ } };
     say(t('Reading…', '正在读取…'));
     read(true);
-    wrap.append(secondCard({api, t}));
-    return {element: wrap};
+    return r.element;
+}
+
+// What LTX-2.3's Max quality level runs (freevideo_engine/ltx_devices.max_model): the full model, tidier but about
+// twice as slow a step and most of 40 GB of system memory, or the distilled one, which makes Max run like High.
+function maxModel({api, t, label, isOpen}) {
+    const part = el('div', 'st-max-model');
+    // The full model's own row (downloaded only from here), kept across redraws so a running download stays shown.
+    const fullRow = card(modelRow({api, t, isOpen, route: '/freevideo/ltx-full-model', full: true,
+        label: t('{model} full model', '{model} 完整模型', {model: label}), changed: () => call().then(draw).catch(() => {})}));
+    const head = () => groupHead(t('Max quality uses', '最高画质使用'));
+    async function call(options) {
+        const response = await api.fetchApi('/freevideo/ltx-max-model', {cache: 'no-store', ...options});
+        const value = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(value.reason || response.statusText);
+        return value;
+    }
+    function draw(value) {
+        part.replaceChildren(head());
+        const select = el('select');
+        const add = (id, text) => { const option = el('option', '', text); option.value = id; select.append(option); };
+        add('full', t('Full model', '完整模型'));
+        add('distilled', t('Distilled model', '蒸馏模型'));
+        select.value = value.choice === 'distilled' ? 'distilled' : 'full';
+        const list = radioList(select, {label: t('Max quality uses', '最高画质使用'), describe: id => id === 'full'
+            ? {sub: value.full_ready
+                ? t('Tidier, much slower; needs about 40 GB of system memory', '更整洁，慢很多；需要约 40 GB 内存')
+                : t('Not installed: Max asks you to choose High or lower', '未安装：选择最高画质时会提示改选高或更低')}
+            : {sub: t('Fast: Max runs like High', '快速：最高画质与高画质相同')}});
+        select.addEventListener('change', async () => {
+            select.disabled = true;
+            try { draw(await call({method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({choice: select.value})})); }
+            catch { select.disabled = false; select.value = value.choice; }
+        });
+        part.append(list, groupNote(value.variable
+            ? t('FREEVIDEO_LTX_MAX_MODEL is set on this computer, so it decides instead of this choice.', '本机设置了 FREEVIDEO_LTX_MAX_MODEL，它优先于这里的选择。')
+            : t('The change applies from the next video; reload the page to update the Create panel.', '更改从下一个视频起生效；刷新页面以更新创作面板。')), fullRow);
+    }
+    part.append(head(), groupNote(t('Reading…', '正在读取…')));
+    call().then(draw).catch(() => part.replaceChildren(head(), fullRow, groupNote(t('Not available right now', '暂时无法读取'))));
+    return part;
 }
 
 // LTX-2.3's second card (freevideo_engine/ltx_devices.py): it holds part of the video model and the text encoder, so one

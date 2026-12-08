@@ -34,6 +34,20 @@ export const CARDS = LTX && VIDEO_ENGINE.cards === true;
 // Cards can start from a frame FLUX.2 [klein] draws (installed, and FREEVIDEO_LTX_CARD_FRAME not 0): the Advanced switch.
 export const CARD_FRAME = CARDS && VIDEO_ENGINE.card_frame === true;
 export const ltxLora = name => /^ltx23[\\/]/i.test(String(name));
+// The quality levels with the steps the open model runs for each (/freevideo/video-model levels), so the level names'
+// tooltips and the line under them say that rather than H3's plans; LTX-2.3's Max runs the full model (full_levels),
+// which may not be installed (full_model_ready). Each level keeps its H3 plan: the bridge knows the level by it.
+export function openModelLevels(levels) {
+    const steps = WAN && VIDEO_ENGINE.levels && typeof VIDEO_ENGINE.levels === 'object' ? VIDEO_ENGINE.levels : null;
+    if (!steps) return levels;
+    const full = Array.isArray(VIDEO_ENGINE.full_levels) ? VIDEO_ENGINE.full_levels : [];
+    return Object.freeze(levels.map(tier => {
+        const name = String(tier.name).toLowerCase();
+        if (!Number.isInteger(steps[name])) return tier;
+        return Object.freeze({...tier, wanSteps: steps[name], wanModel: String(VIDEO_ENGINE.label || 'Wan 2.2'),
+            ...(full.includes(name) ? {fullModel: true, fullReady: VIDEO_ENGINE.full_model_ready !== false} : {})});
+    }));
+}
 // What the model's licence asks of the person who publishes its videos (LTX-2.3 mode), shown with the quality level.
 export const ENGINE_NOTICE = WAN && typeof VIDEO_ENGINE.notice === 'string' ? VIDEO_ENGINE.notice : '';
 export const ENGINE_LABEL = WAN ? String(VIDEO_ENGINE.label || 'Wan 2.2') : 'MiniMax H3';
